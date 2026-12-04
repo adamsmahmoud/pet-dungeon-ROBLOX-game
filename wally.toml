@@ -1,0 +1,17 @@
+# Wally: Roblox's package manager (like pip for Luau). Add a package under
+# [dependencies], run `wally install`, and it lands in Packages/ (mapped to
+# ReplicatedStorage.Packages). Only add packages the user has OK'd.
+[package]
+name = "local/dungeon-critters"
+version = "0.1.0"
+registry = "https://github.com/UpliftGames/wally-index"
+realm = "shared"
+
+[dependencies]
+
+# Server-only packages land in ServerPackages/ (mapped to ServerScriptService.ServerPackages),
+# so players never download them.
+[server-dependencies]
+# ProfileStore: saves player data with session locking (one server owns a profile at a time,
+# so two servers can't overwrite each other's saves). Official package by loleris.
+ProfileStore = "lm-loleris/profilestore@1.0.3"

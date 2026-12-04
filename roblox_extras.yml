@@ -1,0 +1,18 @@
+# selene 0.33's bundled Roblox std predates math.isfinite / math.isnan / math.isinf, so it
+# reports them as unknown. Roblox and Luau have all three (create.roblox.com/docs/reference/
+# engine/libraries/math, checked 2026-12-01). Delete this file once selene's std has them.
+base: roblox
+name: roblox_extras
+globals:
+  math.isfinite:
+    args:
+      - type: number
+    must_use: true
+  math.isnan:
+    args:
+      - type: number
+    must_use: true
+  math.isinf:
+    args:
+      - type: number
+    must_use: true

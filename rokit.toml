@@ -1,0 +1,10 @@
+# Tool versions for this project, managed by Rokit. Pinned to the global set
+# the roblox-code skill was tested with; change only on purpose.
+
+[tools]
+rojo = "rojo-rbx/rojo@7.7.1"
+wally = "UpliftGames/wally@0.3.2"
+lune = "lune-org/lune@0.11.2"
+selene = "Kampfkarren/selene@0.33.0"
+StyLua = "JohnnyMorganz/StyLua@2.6.0"
+luau-lsp = "JohnnyMorganz/luau-lsp@1.70.1"
