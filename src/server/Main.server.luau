@@ -15,4 +15,13 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 -- before any client's Net starts waiting for them.
 require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Net"))
 
+local DataService = require(script.Parent:WaitForChild("DataService"))
+local PlayerCombatService = require(script.Parent:WaitForChild("PlayerCombatService"))
+local TrainingDummyService = require(script.Parent:WaitForChild("TrainingDummyService"))
+
+-- Data first, so later systems (pets in M2) can rely on DataService.onLoaded.
+DataService.init()
+PlayerCombatService.init()
+TrainingDummyService.init()
+
 print("[Server] started")

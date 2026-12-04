@@ -12,6 +12,9 @@ local NetConfig = {
 	RateLimit = {
 		-- Starting point for a new Request* remote; tune per remote.
 		Default = { Burst = 10, PerSecond = 10 },
+		RequestM1 = { Burst = 8, PerSecond = 8 }, -- a fast clicker manages ~6-7 per second
+		RequestDash = { Burst = 4, PerSecond = 3 }, -- the dash cooldown allows < 1 per second
+		RequestSprint = { Burst = 10, PerSecond = 10 }, -- press + release = 2 per tap
 	},
 }
 

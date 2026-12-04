@@ -8,4 +8,18 @@
 	doesn't yield, then require it here and call init() below.
 ]]
 
+local ActionController = require(script.Parent:WaitForChild("ActionController"))
+local CameraController = require(script.Parent:WaitForChild("CameraController"))
+local EffectsController = require(script.Parent:WaitForChild("EffectsController"))
+local HudController = require(script.Parent:WaitForChild("HudController"))
+local LockOnController = require(script.Parent:WaitForChild("LockOnController"))
+local TouchControlsController = require(script.Parent:WaitForChild("TouchControlsController"))
+
+HudController.init()
+EffectsController.init()
+CameraController.init()
+LockOnController.init()
+ActionController.init()
+TouchControlsController.init()
+
 print("[Client] started")

@@ -35,9 +35,6 @@ else
 	folder = ReplicatedStorage:WaitForChild(FOLDER_NAME)
 end
 
--- Unused until the first remote is added below. The comment tells selene (the linter)
--- that's on purpose; delete the comment once a remote uses this function.
--- selene: allow(unused_variable)
 local function remote(name: string): RemoteEvent
 	if IS_SERVER then
 		local r = Instance.new("RemoteEvent")
@@ -48,10 +45,28 @@ local function remote(name: string): RemoteEvent
 	return folder:WaitForChild(name) :: RemoteEvent
 end
 
+-- Same as remote(), but an UnreliableRemoteEvent: may be dropped or arrive out of order,
+-- in exchange for less network cost. Only for cosmetics where a missing one doesn't matter.
+local function unreliable(name: string): UnreliableRemoteEvent
+	if IS_SERVER then
+		local r = Instance.new("UnreliableRemoteEvent")
+		r.Name = name
+		r.Parent = folder
+		return r
+	end
+	return folder:WaitForChild(name) :: UnreliableRemoteEvent
+end
+
 local Net = {
-	-- Client -> server (Request*)
+	-- Client -> server (Request*). The client only says WHAT it pressed; the server decides
+	-- whether it's allowed and what it hits, using its own state and Config.
+	RequestM1 = remote("RequestM1"), -- () pressed attack
+	RequestDash = remote("RequestDash"), -- () pressed dash (the client moves itself; the server grants i-frames)
+	RequestSprint = remote("RequestSprint"), -- (held: boolean) started / stopped sprinting
 
 	-- Server -> client
+	ActionRejected = remote("ActionRejected"), -- (kind: string) the server refused an action the client predicted
+	HitEffect = unreliable("HitEffect"), -- (position: Vector3, sound: string) sparks + sound, to everyone
 }
 
 if IS_SERVER then
