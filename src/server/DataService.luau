@@ -83,6 +83,18 @@ function DataService.publish(player: Player)
 	player:SetAttribute("PetSlots", data.PetSlots)
 end
 
+-- Adds (or with a negative amount, removes) coins and shows the new total to the client.
+-- Returns false if the player's data isn't loaded (nothing changed then).
+function DataService.addCoins(player: Player, amount: number): boolean
+	local data = DataService.get(player)
+	if not data or amount ~= amount then -- `amount ~= amount` = NaN
+		return false
+	end
+	data.Coins = math.max(data.Coins + math.floor(amount), 0)
+	DataService.publish(player)
+	return true
+end
+
 local function onPlayerAdded(player: Player)
 	-- StartSessionAsync waits (yields) until the profile is free and loaded. `Cancel` is
 	-- asked repeatedly while waiting: returning true gives up, here when the player left.

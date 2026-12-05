@@ -17,6 +17,12 @@
 	Every attack is TELEGRAPHED (the enemy glows for its wind-up), so it's always fair:
 	white = attack, orange = dash, yellow = shout.
 
+	The boss (M5), the Stone Warden, guards the room after Room 5. Its big attacks show
+	a GLOWING RED SHAPE ON THE GROUND during the wind-up, and dash i-frames don't help
+	against them (design decisions): walk out of the red. At half health it enrages
+	(faster, shorter wind-ups) and starts calling Brutes. Rough maths, solo level 1:
+	1400 HP at ~27/s = ~50 s of pure damage, so a 1-2 minute fight with dodging.
+
 	Times are seconds, distances studs (flat, ignoring height), speeds studs/second.
 	Colours and Scale are the enemy's look; they live here because they're part of what
 	makes each type recognisable, not UI styling.
@@ -41,6 +47,48 @@ export type ShoutSpec = {
 	Cooldown: number,
 }
 
+-- Red circle around the boss; everything inside when it lands is hit.
+export type SlamSpec = {
+	Trigger: number, -- slams when its target is this close
+	Radius: number, -- the red circle (bigger than Trigger, so you must really move)
+	Windup: number,
+	Damage: number,
+	Cooldown: number,
+}
+
+-- Red strip from the boss towards its target; everything inside when it ends is hit,
+-- then the boss charges down the strip.
+export type ChargeSpec = {
+	MinRange: number, -- charges at targets between these distances
+	MaxRange: number,
+	Length: number, -- the strip
+	Width: number,
+	Windup: number,
+	Speed: number, -- studs/s of the charge itself (Length / Speed = how long it runs)
+	Damage: number,
+	Cooldown: number,
+}
+
+export type SummonSpec = {
+	Adds: { string }, -- enemy types called each time (EnemyConfig.Enemies keys)
+	MaxAdds: number, -- no summon while this many adds are alive
+	Windup: number,
+	Cooldown: number,
+	Spread: number, -- studs from the boss the adds appear
+}
+
+export type BossSpec = {
+	ModelScale: number, -- the whole rig is scaled by this after it's built (Model:ScaleTo)
+	Slam: SlamSpec,
+	Charge: ChargeSpec,
+	Summon: SummonSpec,
+	EnrageAt: number, -- fraction of max health: phase 2 at or below this
+	-- Phase 2 multipliers (like a Swift elite's).
+	EnragedWalkSpeed: number,
+	EnragedWindup: number,
+	EnragedCooldown: number,
+}
+
 export type EnemyDef = {
 	DisplayName: string,
 	Kind: EnemyKind,
@@ -56,6 +104,7 @@ export type EnemyDef = {
 	RetreatDistance: number?, -- ranged only: backs off from targets closer than this
 	Dash: DashSpec?,
 	Shout: ShoutSpec?,
+	Boss: BossSpec?, -- only the boss: replaces the normal AI with the boss's
 }
 
 local Enemies: { [string]: EnemyDef } = {
@@ -112,6 +161,39 @@ local Enemies: { [string]: EnemyDef } = {
 			Windup = 0.9,
 			StunDuration = 2.5,
 			Cooldown = 9,
+		},
+	},
+	-- M5 boss. Its punch is a normal white-glow attack (dashable); Slam and Charge are red.
+	Warden = {
+		DisplayName = "Stone Warden",
+		Kind = "Melee",
+		Color = Color3.fromRGB(120, 128, 145),
+		Scale = 1,
+		MaxHealth = 1400,
+		WalkSpeed = 10,
+		AggroRange = 120,
+		Damage = 18,
+		AttackRange = 9, -- it's huge: its punch reaches far
+		AttackWindup = 0.8,
+		AttackCooldown = 1.6,
+		Boss = {
+			ModelScale = 2.5,
+			Slam = { Trigger = 12, Radius = 16, Windup = 1.3, Damage = 30, Cooldown = 6 },
+			Charge = {
+				MinRange = 18,
+				MaxRange = 55,
+				Length = 45,
+				Width = 10,
+				Windup = 1.2,
+				Speed = 90, -- 45 studs in 0.5 s
+				Damage = 25,
+				Cooldown = 8,
+			},
+			Summon = { Adds = { "Brute", "Brute" }, MaxAdds = 3, Windup = 1, Cooldown = 25, Spread = 10 },
+			EnrageAt = 0.5,
+			EnragedWalkSpeed = 1.3,
+			EnragedWindup = 0.8,
+			EnragedCooldown = 0.75,
 		},
 	},
 }

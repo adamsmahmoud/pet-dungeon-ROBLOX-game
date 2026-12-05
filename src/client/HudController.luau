@@ -1,8 +1,11 @@
 --!strict
 --[[
-	HudController (client, cosmetic): the gameplay HUD. For now, a health bar at the
-	bottom centre of the screen, replacing Roblox's default top-right health bar, and
-	short top-centre messages (HudController.showMessage, e.g. "You must be locked on...").
+	HudController (client, cosmetic): the gameplay HUD. A health bar at the bottom centre
+	of the screen, replacing Roblox's default top-right health bar, short top-centre
+	messages (HudController.showMessage, e.g. "You must be locked on..."), your coins at
+	the top right (the Coins Attribute DataService puts on your Player), and a big boss
+	health bar under the messages while a boss (an Enemy-tagged model with the Boss
+	Attribute) is alive (M5).
 
 	How it stays correct across respawns:
 	- The ScreenGui sets ResetOnSpawn = false. Otherwise Roblox deletes any GUI in
@@ -17,12 +20,15 @@
 	placeholder; the final look comes from a ui-mockup pass later.
 ]]
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 
 local Net = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Net"))
+local Tags = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Tags"))
 
 -- Look (cosmetic).
 local BAR_WIDTH_SCALE = 0.32 -- fraction of the screen width
@@ -43,6 +49,16 @@ local MESSAGE_SECONDS = 2.5 -- how long a message stays before fading
 local MESSAGE_FADE = TweenInfo.new(0.4)
 local MESSAGE_COLOR = Color3.fromRGB(255, 225, 120)
 local MAX_NOTIFY_LENGTH = 200 -- longer server messages are ignored (a bad value, not text)
+local COINS_SIZE = Vector2.new(170, 32)
+local COINS_GAP = 12 -- pixels from the top-right corner
+local COINS_COLOR = Color3.fromRGB(255, 210, 70)
+local BOSS_BAR_TOP_GAP = 110 -- pixels from the top: under the message line
+local BOSS_BAR_WIDTH_SCALE = 0.5
+local BOSS_BAR_MAX_WIDTH = 640
+local BOSS_BAR_HEIGHT = 18
+local BOSS_NAME_HEIGHT = 26
+local BOSS_FILL_COLOR = Color3.fromRGB(200, 40, 40)
+local BOSS_ENRAGED_COLOR = Color3.fromRGB(255, 110, 20) -- phase 2
 
 local HudController = {}
 
@@ -54,6 +70,10 @@ local message: TextLabel
 local messageStroke: UIStroke
 local messageCount = 0 -- bumped per message, so an older message's timer can't hide a newer one
 local humanoidConnections: { RBXScriptConnection } = {}
+local coinsLabel: TextLabel
+local bossFrame: Frame
+local bossName: TextLabel
+local bossFill: Frame
 
 local function build()
 	local gui = Instance.new("ScreenGui")
@@ -128,7 +148,93 @@ local function build()
 	messageStroke.Thickness = 2
 	messageStroke.Parent = message
 
+	-- Coins, top right (under Roblox's own top-bar buttons on the right side).
+	coinsLabel = Instance.new("TextLabel")
+	coinsLabel.Name = "Coins"
+	coinsLabel.AnchorPoint = Vector2.new(1, 0)
+	coinsLabel.Position = UDim2.new(1, -COINS_GAP, 0, COINS_GAP)
+	coinsLabel.Size = UDim2.fromOffset(COINS_SIZE.X, COINS_SIZE.Y)
+	coinsLabel.BackgroundTransparency = 1
+	coinsLabel.Font = Enum.Font.FredokaOne
+	coinsLabel.TextScaled = true
+	coinsLabel.TextXAlignment = Enum.TextXAlignment.Right
+	coinsLabel.TextColor3 = COINS_COLOR
+	coinsLabel.Text = ""
+	coinsLabel.Parent = gui
+	local coinsStroke = Instance.new("UIStroke")
+	coinsStroke.Color = FRAME_COLOR
+	coinsStroke.Thickness = 2
+	coinsStroke.Parent = coinsLabel
+
+	-- Boss bar: name above a wide bar, hidden until a boss is alive.
+	bossFrame = Instance.new("Frame")
+	bossFrame.Name = "BossBar"
+	bossFrame.AnchorPoint = Vector2.new(0.5, 0)
+	bossFrame.Position = UDim2.new(0.5, 0, 0, BOSS_BAR_TOP_GAP)
+	bossFrame.Size = UDim2.new(BOSS_BAR_WIDTH_SCALE, 0, 0, BOSS_NAME_HEIGHT + BOSS_BAR_HEIGHT)
+	bossFrame.BackgroundTransparency = 1
+	bossFrame.Visible = false
+	bossFrame.Parent = gui
+	local bossLimits = Instance.new("UISizeConstraint")
+	bossLimits.MaxSize = Vector2.new(BOSS_BAR_MAX_WIDTH, BOSS_NAME_HEIGHT + BOSS_BAR_HEIGHT)
+	bossLimits.Parent = bossFrame
+	bossName = Instance.new("TextLabel")
+	bossName.Size = UDim2.new(1, 0, 0, BOSS_NAME_HEIGHT)
+	bossName.BackgroundTransparency = 1
+	bossName.Font = Enum.Font.Garamond
+	bossName.TextScaled = true
+	bossName.TextColor3 = Color3.new(1, 1, 1)
+	bossName.Parent = bossFrame
+	local nameStroke = Instance.new("UIStroke")
+	nameStroke.Color = FRAME_COLOR
+	nameStroke.Thickness = 2
+	nameStroke.Parent = bossName
+	local bossBack = Instance.new("Frame")
+	bossBack.Position = UDim2.fromOffset(0, BOSS_NAME_HEIGHT)
+	bossBack.Size = UDim2.new(1, 0, 0, BOSS_BAR_HEIGHT)
+	bossBack.BackgroundColor3 = EMPTY_COLOR
+	bossBack.BorderSizePixel = 0
+	bossBack.Parent = bossFrame
+	local backStroke = Instance.new("UIStroke")
+	backStroke.Color = FRAME_COLOR
+	backStroke.Thickness = 3
+	backStroke.Parent = bossBack
+	bossFill = Instance.new("Frame")
+	bossFill.Size = UDim2.fromScale(1, 1)
+	bossFill.BackgroundColor3 = BOSS_FILL_COLOR
+	bossFill.BorderSizePixel = 0
+	bossFill.Parent = bossBack
+
 	gui.Parent = player:WaitForChild("PlayerGui")
+end
+
+local function showCoins()
+	local coins = player:GetAttribute("Coins")
+	coinsLabel.Text = if typeof(coins) == "number" then `{math.floor(coins)} coins` else ""
+end
+
+-- Every frame: the living boss (if any) and its health. A handful of tagged enemies at
+-- most, so scanning them is cheap.
+local function updateBossBar()
+	for _, model in CollectionService:GetTagged(Tags.Enemy) do
+		if model:GetAttribute("Boss") ~= true then
+			continue
+		end
+		local humanoid = model:FindFirstChildOfClass("Humanoid")
+		if humanoid and humanoid.Health > 0 then
+			bossFrame.Visible = true
+			bossName.Text = humanoid.DisplayName
+			local fraction = if humanoid.MaxHealth > 0
+				then math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1)
+				else 0
+			bossFill.Size = UDim2.fromScale(fraction, 1)
+			bossFill.BackgroundColor3 = if model:GetAttribute("Enraged") == true
+				then BOSS_ENRAGED_COLOR
+				else BOSS_FILL_COLOR
+			return
+		end
+	end
+	bossFrame.Visible = false
 end
 
 -- Shows `text` at the top centre for a few seconds, replacing any message already there.
@@ -202,6 +308,9 @@ function HudController.init()
 	if player.Character then
 		task.spawn(onCharacterAdded, player.Character)
 	end
+	player:GetAttributeChangedSignal("Coins"):Connect(showCoins)
+	showCoins()
+	RunService.Heartbeat:Connect(updateBossBar)
 end
 
 return HudController

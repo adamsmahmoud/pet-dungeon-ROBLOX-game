@@ -502,6 +502,23 @@ local function grantXp(pet: ActivePet, amount: number)
 	sendInventory(pet.owner)
 end
 
+-- Gives `amount` XP to every pet `player` has out and alive right now (the stage chest).
+-- Returns how many pets got it.
+function PetService.grantXpToSpawned(player: Player, amount: number): number
+	local owner = owners[player]
+	if not owner or not (amount > 0) then
+		return 0
+	end
+	local count = 0
+	for _, pet in owner.pets do
+		if pet.alive then
+			grantXp(pet, amount)
+			count += 1
+		end
+	end
+	return count
+end
+
 ---------------------------------------------------------------------------------------
 -- Every frame: targets, movement, attacks
 ---------------------------------------------------------------------------------------

@@ -7,6 +7,7 @@
 	room means editing one line here, not the map.
 
 	Rooms get harder one by one. Enemy types are EnemyConfig.Enemies keys.
+	After the last room comes the boss room (M5), then a treasure chest.
 ]]
 
 local StageConfig = {
@@ -25,12 +26,22 @@ local StageConfig = {
 		{ Brute = 2, Caster = 1 }, -- 2: a shooter behind the melee
 		{ Brute = 1, Caster = 2, Warcaller = 1 }, -- 3: first shout
 		{ Brute = 2, Caster = 1, Warcaller = 1 }, -- 4
-		{ Brute = 3, Caster = 2, Warcaller = 1 }, -- 5: everything (the boss room comes in M5)
+		{ Brute = 3, Caster = 2, Warcaller = 1 }, -- 5: everything
 	} :: { { [string]: number } },
+	-- The boss room (Workspace.Stage.BossRoom), after the last room. Its adds are summoned
+	-- by the boss itself (EnemyConfig.Enemies.Warden.Boss.Summon).
+	BossRoom = { Warden = 1 } :: { [string]: number },
 	-- The order types are interleaved in when a room spawns (see StageRules.spawnList).
-	EnemyOrder = { "Brute", "Caster", "Warcaller" },
+	EnemyOrder = { "Brute", "Caster", "Warcaller", "Warden" },
 
-	ReturnDelay = 5, -- seconds after the last room before the party is sent back to the lobby
+	-- The chest after the boss: what each surviving party member gets (once per run).
+	Chest = {
+		Coins = 150,
+		PetXp = 100, -- to each of your pets still alive (a level-1 pet reaches level 2 at 50)
+	},
+	-- Seconds after the boss falls before anyone still in the stage is sent back to the
+	-- hub. Anyone who didn't open the chest by then gets its rewards anyway.
+	VictoryTime = 30,
 	DoorOpenTime = 1, -- seconds the door takes to fade away
 	BusyNoticeInterval = 3, -- seconds between "a run is in progress" messages per player
 }

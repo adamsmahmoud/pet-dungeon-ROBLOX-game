@@ -19,6 +19,7 @@ local NetConfig = {
 		RequestEquipPet = { Burst = 5, PerSecond = 3 }, -- menu clicks
 		RequestPetCommand = { Burst = 4, PerSecond = 3 }, -- R presses
 		RequestPetSkill = { Burst = 5, PerSecond = 4 }, -- keys 1-N (skills have 8 s cooldowns anyway)
+		RequestLeaveRun = { Burst = 3, PerSecond = 1 }, -- one button press per run
 	},
 }
 

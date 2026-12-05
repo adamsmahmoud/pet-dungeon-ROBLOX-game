@@ -77,6 +77,7 @@ local ExperimentConfig = {
 			Brute = 60,
 			Caster = 40,
 			Warcaller = 90,
+			Warden = 300, -- the boss: ~5 full combos, so a stagger is a real reward
 		} :: { [string]: number },
 		DecayDelay = 2.5, -- seconds without a hit before the bar starts draining
 		DecayPerSecond = 20,

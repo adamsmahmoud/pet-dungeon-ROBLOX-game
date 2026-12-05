@@ -69,6 +69,7 @@ local Net = {
 	-- EXPERIMENTAL (ExperimentConfig.PetSkills): (slot: number) keys 1-N: fire the skill of
 	-- my pet in equip slot N
 	RequestPetSkill = remote("RequestPetSkill"),
+	RequestLeaveRun = remote("RequestLeaveRun"), -- () results screen's "Back to hub" after a win
 
 	-- Server -> client
 	ActionRejected = remote("ActionRejected"), -- (kind: string) the server refused an action the client predicted
@@ -76,6 +77,9 @@ local Net = {
 	PetInventory = remote("PetInventory"), -- ({ PetEntry }) your pets changed (see PetService.inventoryFor)
 	PetShot = unreliable("PetShot"), -- (from: Vector3, to: Vector3) a ranged pet fired: draw the bolt, to everyone
 	Notify = remote("Notify"), -- (text: string) show a top-centre message ("Room 2 cleared!")
+	-- (outcome: "Cleared" | "Died", stats: { Rooms, TotalRooms, Seconds, Coins, PetXp })
+	-- your run ended: show the results / "YOU DIED" screen
+	RunResult = remote("RunResult"),
 	EnemyShot = unreliable("EnemyShot"), -- (from: Vector3, to: Vector3) a ranged enemy fired: draw its bolt
 	-- (position: Vector3, radius: number, kind: "Shout" | "Blast") a shout or an elite's
 	-- explosion landed: draw the ring

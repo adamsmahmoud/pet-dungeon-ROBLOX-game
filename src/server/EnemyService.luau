@@ -25,6 +25,13 @@
 	real speed every frame), plus the player's Dash_Front clip when a Brute dashes.
 	Animations played by the server on a part it owns replicate to every client.
 
+	The boss (M5, EnemyConfig.Enemies.Warden, an EnemyDef with a Boss spec) runs on the same
+	machinery with its own decisions (Core/BossRules): a white-glow punch like everyone
+	else, plus a Slam and a Charge shown as a GLOWING RED SHAPE ON THE GROUND that dash
+	i-frames don't protect from (design decision: walk out of the red). Below half health
+	it enrages (faster) and calls Brutes into its own group, so the room only counts as
+	cleared once the adds are dead too. The rig is scaled up with Model:ScaleTo.
+
 	EXPERIMENTAL (ExperimentConfig, not final): enemies get a stagger bar (DamageService
 	fills it; a staggered enemy kneels and this service stops its AI), some spawn as
 	elites (Shielded / Swift / Volatile), and an attack blocked by a player's dash
@@ -46,7 +53,9 @@ local AnimationConfig = require(Shared:WaitForChild("Config"):WaitForChild("Anim
 local EnemyConfig = require(Shared:WaitForChild("Config"):WaitForChild("EnemyConfig"))
 local ExperimentConfig = require(Shared:WaitForChild("Config"):WaitForChild("ExperimentConfig"))
 
-local EnemyRules = require(script.Parent:WaitForChild("Core"):WaitForChild("EnemyRules"))
+local Core = script.Parent:WaitForChild("Core")
+local BossRules = require(Core:WaitForChild("BossRules"))
+local EnemyRules = require(Core:WaitForChild("EnemyRules"))
 local PetService = require(script.Parent:WaitForChild("PetService"))
 local PlayerCombatService = require(script.Parent:WaitForChild("PlayerCombatService"))
 
@@ -63,6 +72,14 @@ local TELEGRAPH_COLORS = {
 	Blast = Color3.fromRGB(255, 50, 30), -- a Volatile elite's fuse (EXPERIMENTAL)
 }
 local RANGED_HIT_SOUND = "" -- no bolt sound yet: sparks only
+-- Boss red paths on the ground (cosmetic look; their sizes are gameplay, in EnemyConfig).
+local RED_PATH_COLOR = Color3.fromRGB(255, 40, 30)
+local RED_PATH_TRANSPARENCY = 0.15 -- playtest: 0.35 was hard to see on the dark arena floor
+local RED_PATH_THICKNESS = 0.3
+local GROUND_RAY_LENGTH = 80 -- studs down from the boss to find the floor
+local ENRAGE_LIGHT_COLOR = Color3.fromRGB(255, 60, 40)
+local ENRAGE_LIGHT_RANGE = 24
+local ENRAGE_MESSAGE = "%s is enraged! It calls for help!"
 local TELEGRAPH_NAME = "Telegraph" -- the wind-up glow's Highlight
 -- EXPERIMENTAL elites: a coloured light in the chest marks the variant (cosmetic).
 local ELITE_COLORS: { [string]: Color3 } = {
@@ -79,6 +96,7 @@ local MOVING_SPEED = 0.5 -- studs/s: faster than this counts as walking
 local WALK_CLIP_SPEED = 16
 local LOCOMOTION_FADE = 0.2 -- seconds to blend between walk and idle
 type EnemyDef = EnemyConfig.EnemyDef
+type BossSpec = EnemyConfig.BossSpec
 
 -- One spawned enemy.
 type Enemy = {
@@ -93,6 +111,12 @@ type Enemy = {
 	attackReadyAt: number,
 	dashReadyAt: number,
 	shoutReadyAt: number,
+	-- Boss only (unused otherwise):
+	slamReadyAt: number,
+	chargeReadyAt: number,
+	summonReadyAt: number,
+	enraged: boolean, -- phase 2
+	partySize: number, -- for the health of the adds it summons
 	token: number, -- bumped on death, so a scheduled hit from a dead enemy never lands
 	-- Cosmetic: looping walk/idle clips and which one is on. Nil if they failed to load.
 	walkTrack: AnimationTrack?,
@@ -212,13 +236,13 @@ local function petsWithin(position: Vector3, radius: number): { Model }
 	return found
 end
 
--- Deals damage to a target. Player hits respect dash i-frames (every enemy attack in M4
--- can be dashed through; the boss's red paths in M5 won't be). Returns true if it landed.
-local function hurt(target: Target, amount: number): boolean
+-- Deals damage to a target. Returns true if it landed. Player hits respect dash i-frames,
+-- except the boss's red paths (`dodgeable` = false; design decision: walk out of the red).
+local function hurt(target: Target, amount: number, dodgeable: boolean?): boolean
 	local humanoid = target.humanoid
 	if humanoid then
 		local player = target.player
-		if player and PlayerCombatService.isInvulnerable(player) then
+		if dodgeable ~= false and player and PlayerCombatService.isInvulnerable(player) then
 			-- Dodged THROUGH an attack that was in reach (callers only call hurt() when the
 			-- target is in reach): a perfect dodge. EXPERIMENTAL, see ExperimentConfig.
 			PlayerCombatService.perfectDodge(player)
@@ -372,11 +396,256 @@ local function startShout(enemy: Enemy, t: number)
 end
 
 ---------------------------------------------------------------------------------------
+-- The boss (M5)
+---------------------------------------------------------------------------------------
+
+-- Forward declarations: defined further down (spawning), used by the boss's Summon.
+local targetsWithin: (position: Vector3, radius: number) -> { Target }
+local spawnAt: (group: string, typeIds: { string }, positions: { Vector3 }, partySize: number) -> ()
+
+-- Height of the floor under `position` (so red shapes lie ON the ground, whatever the
+-- boss's size). Ignores enemies, characters and pets.
+local function groundY(position: Vector3): number
+	local ignore: { Instance } = { folder }
+	for _, player in Players:GetPlayers() do
+		if player.Character then
+			table.insert(ignore, player.Character)
+		end
+	end
+	local pets = Workspace:FindFirstChild("Pets")
+	if pets then
+		table.insert(ignore, pets)
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = ignore
+	local hit = Workspace:Raycast(position, Vector3.new(0, -GROUND_RAY_LENGTH, 0), params)
+	return if hit then hit.Position.Y else position.Y - 3
+end
+
+-- A glowing red shape on the ground for `seconds` (the boss's wind-up). Made by the
+-- server, so every client sees the same thing at the same time with no remote needed.
+-- "Disc" = a circle of diameter size.X; "Strip" = size.X wide, size.Z long.
+local function redMarker(shape: "Disc" | "Strip", cframe: CFrame, size: Vector3, seconds: number)
+	playCosmetic("bossRedPath", function()
+		local part = Instance.new("Part")
+		part.Name = "RedPath"
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Material = Enum.Material.Neon
+		part.Color = RED_PATH_COLOR
+		part.Transparency = RED_PATH_TRANSPARENCY
+		if shape == "Disc" then
+			-- A cylinder's round faces point along its X axis: turn it to lie flat.
+			part.Shape = Enum.PartType.Cylinder
+			part.Size = Vector3.new(RED_PATH_THICKNESS, size.X, size.X)
+			part.CFrame = cframe * CFrame.Angles(0, 0, math.rad(90))
+		else
+			part.Size = Vector3.new(size.X, RED_PATH_THICKNESS, size.Z)
+			part.CFrame = cframe
+		end
+		part.Parent = folder
+		task.delay(seconds, part.Destroy, part)
+	end)
+end
+
+-- Phase 2 copy of the boss's def: faster walk, shorter wind-ups and cooldowns.
+-- (A copy, so the shared EnemyConfig table is never changed.)
+local function enragedDef(def: EnemyDef, boss: BossSpec): EnemyDef
+	local copy = table.clone(def)
+	copy.WalkSpeed = def.WalkSpeed * boss.EnragedWalkSpeed
+	copy.AttackWindup = def.AttackWindup * boss.EnragedWindup
+	copy.AttackCooldown = def.AttackCooldown * boss.EnragedCooldown
+	local fast = table.clone(boss)
+	local slam, charge, summon = table.clone(boss.Slam), table.clone(boss.Charge), table.clone(boss.Summon)
+	slam.Windup *= boss.EnragedWindup
+	slam.Cooldown *= boss.EnragedCooldown
+	charge.Windup *= boss.EnragedWindup
+	charge.Cooldown *= boss.EnragedCooldown
+	summon.Windup *= boss.EnragedWindup
+	fast.Slam, fast.Charge, fast.Summon = slam, charge, summon
+	copy.Boss = fast
+	return copy
+end
+
+local function enrage(enemy: Enemy, boss: BossSpec, t: number)
+	enemy.enraged = true
+	enemy.def = enragedDef(enemy.def, boss)
+	enemy.humanoid.WalkSpeed = enemy.def.WalkSpeed
+	enemy.summonReadyAt = t -- calls its first adds right away
+	enemy.model:SetAttribute("Enraged", true)
+	Net.Notify:FireAllClients(string.format(ENRAGE_MESSAGE, enemy.def.DisplayName))
+	playCosmetic("bossEnrage", function()
+		local light = Instance.new("PointLight")
+		light.Color = ENRAGE_LIGHT_COLOR
+		light.Range = ENRAGE_LIGHT_RANGE
+		light.Brightness = ELITE_LIGHT_BRIGHTNESS
+		light.Parent = enemy.root
+	end)
+end
+
+local function startSlam(enemy: Enemy, boss: BossSpec, t: number)
+	local slam = boss.Slam
+	enemy.busyUntil = t + slam.Windup
+	enemy.slamReadyAt = t + slam.Windup + slam.Cooldown
+	stop(enemy)
+	local center = enemy.root.Position
+	local floor = Vector3.new(center.X, groundY(center), center.Z)
+	telegraph(enemy, "Blast", slam.Windup)
+	redMarker("Disc", CFrame.new(floor), Vector3.new(slam.Radius * 2, 0, slam.Radius * 2), slam.Windup)
+
+	local token = enemy.token
+	task.delay(slam.Windup, function()
+		if not isCurrent(enemy, token) then
+			return
+		end
+		for _, target in targetsWithin(center, slam.Radius) do
+			hurt(target, slam.Damage, false) -- red: i-frames don't help
+		end
+		Net.AreaRing:FireAllClients(floor, slam.Radius, "Blast")
+		Net.HitEffect:FireAllClients(floor, EnemyConfig.HitSound)
+	end)
+end
+
+local function startCharge(enemy: Enemy, boss: BossSpec, target: Target, t: number)
+	local charge = boss.Charge
+	local start = enemy.root.Position
+	local direction = flat(target.root.Position - start)
+	if direction.Magnitude < 1e-3 then
+		return
+	end
+	direction = direction.Unit
+	local runTime = charge.Length / charge.Speed
+	enemy.busyUntil = t + charge.Windup + runTime
+	enemy.chargeReadyAt = t + charge.Windup + runTime + charge.Cooldown
+	stop(enemy)
+	face(enemy, target.root.Position)
+	-- The strip is fixed when the glow starts: that's what makes it dodgeable by walking.
+	local middle = start + direction * (charge.Length / 2)
+	local floorMiddle = Vector3.new(middle.X, groundY(start), middle.Z)
+	telegraph(enemy, "Blast", charge.Windup)
+	redMarker(
+		"Strip",
+		CFrame.lookAt(floorMiddle, floorMiddle + direction),
+		Vector3.new(charge.Width, 0, charge.Length),
+		charge.Windup
+	)
+
+	local token = enemy.token
+	task.delay(charge.Windup, function()
+		if not isCurrent(enemy, token) then
+			return
+		end
+		-- Everyone inside the strip NOW is hit (they had the whole glow to walk out).
+		local reach = charge.Length / 2 + charge.Width
+		for _, victim in targetsWithin(middle, reach) do
+			local p = victim.root.Position
+			if
+				BossRules.inPath(p.X, p.Z, start.X, start.Z, direction.X, direction.Z, charge.Length, charge.Width / 2)
+			then
+				hurt(victim, charge.Damage, false)
+				hitEffect(enemy, victim, EnemyConfig.HitSound)
+			end
+		end
+		-- Then it really runs down the strip (stops early at a wall or a character).
+		Motion.push(
+			enemy.root,
+			direction * charge.Speed,
+			runTime,
+			{ exclude = enemy.model, distance = EnemyConfig.DashStopDistance }
+		)
+		playCosmetic("bossChargeAnim", function()
+			Animations.play(enemy.model, AnimationConfig.Dash.Front, { duration = runTime })
+		end)
+	end)
+end
+
+local function startSummon(enemy: Enemy, boss: BossSpec, t: number)
+	local summon = boss.Summon
+	enemy.busyUntil = t + summon.Windup
+	enemy.summonReadyAt = t + summon.Windup + summon.Cooldown
+	stop(enemy)
+	telegraph(enemy, "Shout", summon.Windup)
+	local token = enemy.token
+	task.delay(summon.Windup, function()
+		if not isCurrent(enemy, token) then
+			return
+		end
+		-- Adds appear in a circle around the boss, on the floor.
+		local center = enemy.root.Position
+		local floorY = groundY(center)
+		local positions: { Vector3 } = {}
+		for i = 1, #summon.Adds do
+			local angle = (i / #summon.Adds) * math.pi * 2
+			local offset = Vector3.new(math.cos(angle), 0, math.sin(angle)) * summon.Spread
+			table.insert(positions, Vector3.new(center.X + offset.X, floorY, center.Z + offset.Z))
+		end
+		spawnAt(enemy.group, summon.Adds, positions, enemy.partySize)
+		Net.AreaRing:FireAllClients(Vector3.new(center.X, floorY, center.Z), summon.Spread, "Shout")
+	end)
+end
+
+local function thinkBoss(enemy: Enemy, boss: BossSpec, t: number)
+	local def = enemy.def
+	local position = enemy.root.Position
+	local target = closestTarget(position, def.AggroRange)
+	-- Adds alive = everything in its group but itself.
+	local adds = EnemyService.aliveCount(enemy.group) - 1
+
+	local action = BossRules.decide({
+		distance = if target then flatDistance(target.root.Position, position) else nil,
+		now = t,
+		attackReadyAt = enemy.attackReadyAt,
+		slamReadyAt = enemy.slamReadyAt,
+		chargeReadyAt = enemy.chargeReadyAt,
+		summonReadyAt = enemy.summonReadyAt,
+		attackRange = def.AttackRange,
+		slamTrigger = boss.Slam.Trigger,
+		chargeMin = boss.Charge.MinRange,
+		chargeMax = boss.Charge.MaxRange,
+		canSummon = enemy.enraged and adds < boss.Summon.MaxAdds,
+	})
+
+	if action == "Idle" or not target then
+		stop(enemy)
+	elseif action == "Chase" then
+		enemy.humanoid:MoveTo(target.root.Position)
+	elseif action == "Hold" then
+		stop(enemy)
+		face(enemy, target.root.Position)
+	elseif action == "Attack" then
+		startAttack(enemy, target, t)
+	elseif action == "Slam" then
+		startSlam(enemy, boss, t)
+	elseif action == "Charge" then
+		startCharge(enemy, boss, target, t)
+	elseif action == "Summon" then
+		startSummon(enemy, boss, t)
+	end
+end
+
+---------------------------------------------------------------------------------------
 -- Thinking
 ---------------------------------------------------------------------------------------
 
 local function think(enemy: Enemy, t: number)
 	local def = enemy.def
+	local boss = def.Boss
+	if boss then
+		-- Phase 2 the first time it's at or below the threshold.
+		if
+			not enemy.enraged
+			and BossRules.phase(enemy.humanoid.Health, enemy.humanoid.MaxHealth, boss.EnrageAt) == 2
+		then
+			enrage(enemy, boss, t)
+			boss = enemy.def.Boss :: BossSpec
+		end
+		thinkBoss(enemy, boss, t)
+		return
+	end
 	local position = enemy.root.Position
 	local target = closestTarget(position, def.AggroRange)
 	local shout = def.Shout
@@ -523,7 +792,7 @@ local function swiftDef(def: EnemyDef): EnemyDef
 end
 
 -- Every living player and pet within `radius` (flat) of `position`.
-local function targetsWithin(position: Vector3, radius: number): { Target }
+function targetsWithin(position: Vector3, radius: number): { Target }
 	local found: { Target } = {}
 	for _, player in Players:GetPlayers() do
 		local character = player.Character
@@ -571,7 +840,7 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 		warn(`[EnemyService] unknown enemy type "{id}"`)
 		return
 	end
-	local elite = rollElite()
+	local elite = if baseDef.Boss then nil else rollElite() -- the boss is special enough
 	local def: EnemyDef = if elite == "Swift" then swiftDef(baseDef) else baseDef
 	local eliteSettings = ExperimentConfig.Elites
 	local scale = if elite then def.Scale * eliteSettings.ScaleMultiplier else def.Scale
@@ -609,6 +878,12 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 	if elite then
 		maxHealth = math.floor(maxHealth * eliteSettings.HealthMultiplier)
 	end
+	local boss = def.Boss
+	if boss then
+		-- Scales every part, joint and the Humanoid's hip height together.
+		model:ScaleTo(boss.ModelScale)
+		model:SetAttribute("Boss", true) -- the client draws the big boss health bar
+	end
 	humanoid.MaxHealth = maxHealth
 	humanoid.Health = maxHealth
 	humanoid.WalkSpeed = def.WalkSpeed
@@ -637,9 +912,10 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 		end)
 	end
 
+	local bodyScale = if boss then scale * boss.ModelScale else scale
 	local offset = Vector3.new(
 		random:NextNumber(-SPAWN_SPREAD, SPAWN_SPREAD),
-		SPAWN_HEIGHT * scale,
+		SPAWN_HEIGHT * bodyScale,
 		random:NextNumber(-SPAWN_SPREAD, SPAWN_SPREAD)
 	)
 	model:PivotTo(CFrame.new(position + offset))
@@ -662,6 +938,11 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 		attackReadyAt = t + EnemyConfig.SpawnGrace,
 		dashReadyAt = t + EnemyConfig.SpawnGrace,
 		shoutReadyAt = t + EnemyConfig.SpawnGrace,
+		slamReadyAt = t + EnemyConfig.SpawnGrace,
+		chargeReadyAt = t + EnemyConfig.SpawnGrace,
+		summonReadyAt = t + EnemyConfig.SpawnGrace,
+		enraged = false,
+		partySize = partySize,
 		token = 0,
 		walkTrack = nil,
 		idleTrack = nil,
@@ -710,11 +991,22 @@ function EnemyService.spawnGroup(group: string, typeIds: { string }, spawnPoints
 		warn(`[EnemyService] no spawn points for group {group}`)
 		return
 	end
+	local positions: { Vector3 } = {}
+	for _, point in spawnPoints do
+		table.insert(positions, point.Position)
+	end
+	spawnAt(group, typeIds, positions, partySize)
+end
+
+-- Same, from plain positions (floor level). Also used by the boss's Summon.
+function spawnAt(group: string, typeIds: { string }, positions: { Vector3 }, partySize: number)
+	if #positions == 0 then
+		return
+	end
 	local gen = generation
 	pending[group] = (pending[group] or 0) + #typeIds
 	for i, id in typeIds do
-		local point = spawnPoints[(i - 1) % #spawnPoints + 1]
-		local position = point.Position
+		local position = positions[(i - 1) % #positions + 1]
 		task.spawn(function()
 			-- Wrapped so pcall sees a `() -> ...any` function (spawnOne returns nothing,
 			-- which the type checker won't unpack into `ok, err`).
