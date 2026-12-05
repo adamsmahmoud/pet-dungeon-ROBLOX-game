@@ -26,7 +26,6 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Animations = require(Shared:WaitForChild("Animations"))
 local Motion = require(Shared:WaitForChild("Motion"))
 local Net = require(Shared:WaitForChild("Net"))
 local Tags = require(Shared:WaitForChild("Tags"))
@@ -34,9 +33,13 @@ local ActionRules = require(Shared:WaitForChild("Core"):WaitForChild("ActionRule
 local Config = Shared:WaitForChild("Config")
 local AttackConfig = require(Config:WaitForChild("AttackConfig"))
 local CharacterConfig = require(Config:WaitForChild("CharacterConfig"))
+local ExperimentConfig = require(Config:WaitForChild("ExperimentConfig"))
 local NetConfig = require(Config:WaitForChild("NetConfig"))
 
 local RateLimit = require(script.Parent:WaitForChild("Core"):WaitForChild("RateLimit"))
+local DamageService = require(script.Parent:WaitForChild("DamageService"))
+
+local EMPOWER_COLOR = Color3.fromRGB(255, 200, 60) -- perfect-dodge buff glow (cosmetic)
 
 -- Debug: draw every hitbox as a red box for a moment. Off for normal play.
 local DEBUG_HITBOXES = false
@@ -58,6 +61,7 @@ type Fighter = {
 	actionToken: number, -- bumped to cancel a scheduled hit (player died, etc.)
 	iframeEnd: number,
 	dashReadyAt: number,
+	empoweredUntil: number, -- EXPERIMENTAL perfect-dodge buff (ExperimentConfig)
 
 	connections: { RBXScriptConnection },
 }
@@ -147,9 +151,22 @@ local function queryHitbox(f: Fighter, reach: number, width: number): { [Model]:
 	return found
 end
 
-local function performHit(f: Fighter, spec: AttackConfig.AttackSpec)
-	for model, humanoid in queryHitbox(f, spec.Reach, spec.Width) do
-		humanoid:TakeDamage(spec.Damage)
+local function isEmpowered(f: Fighter): boolean
+	return ExperimentConfig.PerfectDodge.Enabled and now() < f.empoweredUntil
+end
+
+local function performHit(f: Fighter, spec: AttackConfig.AttackSpec, heavy: boolean)
+	local empowered = isEmpowered(f)
+	local dodge = ExperimentConfig.PerfectDodge
+	local damage = if empowered then spec.Damage * dodge.DamageMultiplier else spec.Damage
+	for model in queryHitbox(f, spec.Reach, spec.Width) do
+		-- DamageService also plays the flinch, damage numbers, stagger and hit-stop.
+		DamageService.hitEnemy(model, damage, "Player", {
+			attacker = f.player,
+			heavy = heavy,
+			empowered = empowered,
+			staggerMultiplier = if empowered then dodge.StaggerMultiplier else 1,
+		})
 
 		local root = model:FindFirstChild("HumanoidRootPart")
 		if root and root:IsA("BasePart") then
@@ -166,11 +183,6 @@ local function performHit(f: Fighter, spec: AttackConfig.AttackSpec)
 				Motion.push(root, flat.Unit * spec.PushSpeed, spec.PushDuration)
 			end
 		end
-
-		-- Enemies are animated by the server (no client owns them).
-		playCosmetic("enemyFlinch", function()
-			Animations.playReaction(model, "Flinch")
-		end)
 	end
 end
 
@@ -203,7 +215,7 @@ local function m1(f: Fighter): boolean
 	task.delay(spec.Startup, function()
 		-- Cancelled if the player died or respawned during the wind-up.
 		if isCurrent(f) and f.actionToken == token then
-			performHit(f, spec)
+			performHit(f, spec, index == #combo) -- the combo ender is a "heavy" hit
 		end
 	end)
 	return true
@@ -234,6 +246,43 @@ end
 function PlayerCombatService.isInvulnerable(player: Player): boolean
 	local f = fighters[player]
 	return f ~= nil and f.alive and now() < f.iframeEnd
+end
+
+-- EXPERIMENTAL (ExperimentConfig.PerfectDodge, not final): called by EnemyService when
+-- an enemy attack that was in reach got blocked by this player's dash i-frames.
+-- Empowers the player's M1s for a few seconds and (optionally) refreshes their dash.
+function PlayerCombatService.perfectDodge(player: Player)
+	local settings = ExperimentConfig.PerfectDodge
+	local f = fighters[player]
+	if not settings.Enabled or not f or not f.alive then
+		return
+	end
+	local t = now()
+	f.empoweredUntil = t + settings.BuffDuration
+	f.model:SetAttribute("EmpoweredUntil", f.empoweredUntil)
+	if settings.RefreshDash then
+		f.dashReadyAt = t
+		f.model:SetAttribute("DashReadyAt", t)
+	end
+	Net.PerfectDodge:FireClient(player)
+	-- A gold glow for the buff's length, seen by everyone. A newer dodge replaces it.
+	playCosmetic("empowerGlow", function()
+		local old = f.model:FindFirstChild("EmpowerGlow")
+		if old then
+			old:Destroy()
+		end
+		local glow = Instance.new("Highlight")
+		glow.Name = "EmpowerGlow"
+		glow.FillColor = EMPOWER_COLOR
+		glow.OutlineColor = EMPOWER_COLOR
+		glow.FillTransparency = 0.7
+		glow.Parent = f.model
+		task.delay(settings.BuffDuration, function()
+			if glow.Parent then
+				glow:Destroy()
+			end
+		end)
+	end)
 end
 
 ---------------------------------------------------------------------------------------
@@ -283,6 +332,7 @@ local function onCharacterAdded(player: Player, character: Model)
 		actionToken = 0,
 		iframeEnd = 0,
 		dashReadyAt = 0,
+		empoweredUntil = 0,
 		connections = {},
 	}
 	fighters[player] = f

@@ -198,6 +198,12 @@ function Animations.play(model: Model, name: string, options: PlayOptions?): Ani
 	return track
 end
 
+-- Loads `name` WITHOUT playing it, for looping clips (walk, idle) whose caller starts,
+-- stops and speeds them up itself. Nil if it couldn't load.
+function Animations.load(model: Model, name: string): AnimationTrack?
+	return getTrack(model, name)
+end
+
 function Animations.stop(model: Model, name: string)
 	local animator = getAnimator(model)
 	local tracks = animator and caches[animator]

@@ -32,6 +32,11 @@
 	   while you're actually sprinting (the server gave you sprint speed AND you're moving)
 	   and eases back when you stop.
 
+	5. Screen shake (EXPERIMENTAL, ExperimentConfig.ScreenShake, not final). Other scripts
+	   call CameraController.shake(); the jolt is added last, on top of everything above,
+	   and fades to nothing over its duration. Done here because this is the one script
+	   that moves the camera.
+
 	Camera numbers are cosmetic, so they're constants here, not Config.
 ]]
 
@@ -80,6 +85,11 @@ local lastLockDirection = Vector3.new(0, 0, -1)
 local wasLocked = false
 local mouseFree = false -- true while a menu needs the cursor
 local lockedFor = 0 -- seconds since the current lock started
+-- Current shake: strength (studs), total length and time left (seconds).
+local shakeAmplitude = 0
+local shakeDuration = 0
+local shakeLeft = 0
+local shakeRandom = Random.new()
 
 local wallParams = RaycastParams.new()
 wallParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -97,6 +107,31 @@ end
 -- to the middle again.
 function CameraController.setMouseFree(free: boolean)
 	mouseFree = free
+end
+
+-- Shakes the camera: `amplitude` studs at first, fading out over `duration` seconds.
+-- A weaker shake never cuts a stronger one short.
+function CameraController.shake(amplitude: number, duration: number)
+	if not (amplitude > 0 and duration > 0) then
+		return
+	end
+	local current = if shakeDuration > 0 then shakeAmplitude * (shakeLeft / shakeDuration) else 0
+	if amplitude >= current then
+		shakeAmplitude = amplitude
+		shakeDuration = duration
+		shakeLeft = duration
+	end
+end
+
+-- Adds this frame's shake offset, sideways and up/down in the camera's own directions.
+local function applyShake(camera: Camera, dt: number)
+	if shakeLeft <= 0 then
+		return
+	end
+	shakeLeft = math.max(shakeLeft - dt, 0)
+	local strength = shakeAmplitude * (shakeLeft / shakeDuration)
+	local offset = Vector3.new(shakeRandom:NextNumber(-1, 1), shakeRandom:NextNumber(-1, 1), 0) * strength
+	camera.CFrame += camera.CFrame:VectorToWorldSpace(offset)
 end
 
 -- Frame-rate independent easing: how far to move toward a goal this frame.
@@ -205,6 +240,7 @@ local function step(dt: number)
 		applyShoulder(camera, character)
 	end
 	wasLocked = locked
+	applyShake(camera, dt) -- last, on top of everything else
 end
 
 function CameraController.init()

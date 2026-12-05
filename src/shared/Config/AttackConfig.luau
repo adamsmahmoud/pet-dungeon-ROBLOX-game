@@ -58,12 +58,15 @@ end
 local AttackConfig = {
 	-- Three visibly different hits (lesson from combat-game: punches that all look the
 	-- same feel bad). Animations reused from that project: jab, cross, hook.
+	-- Damage history: 3/3/4 (~8/s) felt like it did nothing against stage enemies
+	-- (playtest 2026-12-04); 5/5/7 = 17 per combo, ~14/s, about an Ember Pup's damage, so
+	-- the player matters in a fight without replacing pets.
 	Combo = {
 		--  anim         startup recov dmg reach width
-		hit("Fists_M1_1", 0.14, 0.34, 3, 5, 5), -- left jab
-		hit("Fists_M1_2", 0.14, 0.34, 3, 5, 5), -- right cross
+		hit("Fists_M1_1", 0.14, 0.34, 5, 5, 5), -- left jab
+		hit("Fists_M1_2", 0.14, 0.34, 5, 5, 5), -- right cross
 		-- Same recovery as the others, so hit 1 follows the hook with no extra wait.
-		hit("Fists_M1_3", 0.16, 0.34, 4, 5.5, 6), -- left hook (combo ender)
+		hit("Fists_M1_3", 0.16, 0.34, 7, 5.5, 6), -- left hook (combo ender)
 	} :: { AttackSpec },
 	ComboResetTime = 0.9, -- wait longer than this between clicks and the combo restarts at hit 1
 	-- Extra pause after the last hit before the combo can restart, so nobody can lock an

@@ -68,8 +68,8 @@ local PetConfig = {
 	-- plus a little slack for the target moving while the request travels.
 	CommandRange = 65,
 
-	-- Death: outside a stage a killed pet comes back after this long. (M4 changes this
-	-- for stages: a pet killed in a room stays gone for the rest of the stage.)
+	-- Death: outside a stage a killed pet comes back after this long. Inside a stage it
+	-- stays gone until the run ends (PetService.setInStage).
 	RespawnDelay = 8,
 
 	-- Floating follow (placeholder movement, to be revisited).

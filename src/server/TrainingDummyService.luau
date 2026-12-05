@@ -23,6 +23,8 @@ local Workspace = game:GetService("Workspace")
 
 local Net = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Net"))
 local Tags = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Tags"))
+local ExperimentConfig =
+	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("ExperimentConfig"))
 
 local PetService = require(script.Parent:WaitForChild("PetService"))
 
@@ -44,6 +46,9 @@ local PET_ATTACK_INTERVAL = 2 -- seconds between its swings at pets
 local PET_ATTACK_RANGE = 10 -- studs: only pets this close get hit
 local PET_ATTACK_DAMAGE = 15 -- an Ember Pup (120 HP) survives 8 hits at level 1
 local PET_HIT_SOUND = "Punch" -- EffectsConfig.Sounds key
+-- EXPERIMENTAL stagger (ExperimentConfig, not final): same bar as a Brute, so you can
+-- practise filling it in the lobby. Two full M1 combos knock a dummy to its knees.
+local DUMMY_STAGGER_MAX = 60
 
 local TrainingDummyService = {}
 
@@ -70,6 +75,10 @@ local function spawnDummy(index: number)
 	humanoid.Health = DUMMY_MAX_HEALTH
 	humanoid.WalkSpeed = 0 -- it just stands there
 	humanoid.DisplayName = name -- the name Roblox shows over its head
+	if ExperimentConfig.Stagger.Enabled then
+		dummy:SetAttribute("StaggerMax", DUMMY_STAGGER_MAX)
+		dummy:SetAttribute("Stagger", 0)
+	end
 
 	-- CFrame.lookAt(from, at) = stand at `from`, facing `at`. FACE_TOWARD shares the
 	-- dummies' height, so they turn without tilting.

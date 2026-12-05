@@ -18,8 +18,11 @@
 ]]
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
+
+local Net = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Net"))
 
 -- Look (cosmetic).
 local BAR_WIDTH_SCALE = 0.32 -- fraction of the screen width
@@ -39,6 +42,7 @@ local MESSAGE_WIDTH_SCALE = 0.8
 local MESSAGE_SECONDS = 2.5 -- how long a message stays before fading
 local MESSAGE_FADE = TweenInfo.new(0.4)
 local MESSAGE_COLOR = Color3.fromRGB(255, 225, 120)
+local MAX_NOTIFY_LENGTH = 200 -- longer server messages are ignored (a bad value, not text)
 
 local HudController = {}
 
@@ -188,6 +192,12 @@ function HudController.init()
 	end
 
 	build()
+	-- Server messages ("Room 2 cleared!", "Ember Pup fell!"). Checked like any network value.
+	Net.Notify.OnClientEvent:Connect(function(text: unknown)
+		if typeof(text) == "string" and #text <= MAX_NOTIFY_LENGTH then
+			HudController.showMessage(text)
+		end
+	end)
 	player.CharacterAdded:Connect(onCharacterAdded)
 	if player.Character then
 		task.spawn(onCharacterAdded, player.Character)

@@ -22,7 +22,19 @@
 	A pet never chases further than LeashRange from its player.
 
 	Health lives on the pet Model as Attributes (Health, MaxHealth), which replicate, so
-	the client can draw health bars. Enemies hurt a pet through PetService.damage().
+	the client can draw health bars. Enemies hurt a pet through PetService.damage() and
+	stun it through PetService.stun() (a stunned pet holds still and doesn't attack).
+
+	Pet skills (EXPERIMENTAL, ExperimentConfig.PetSkills, not final): each pet type has
+	one skill. The client asks "fire the skill of my pet in slot N" (keys 1-N); the server
+	checks cooldown, stun, target and range, then deals the damage through DamageService.
+	Each pet model carries Slot, PetId and SkillReadyAt Attributes for the client's
+	skill buttons.
+
+	Stages (M4, design decisions): StageService puts a player "in a stage" with
+	setInStage(). While in a stage, a pet that dies stays dead until the run ends, and the
+	equipped pets can't be changed (or a dead pet could be swapped for a fresh one).
+	healAll() heals the surviving pets after each cleared room.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -33,7 +45,6 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Animations = require(Shared:WaitForChild("Animations"))
 local Net = require(Shared:WaitForChild("Net"))
 local Tags = require(Shared:WaitForChild("Tags"))
 local PetRules = require(Shared:WaitForChild("Core"):WaitForChild("PetRules"))
@@ -41,9 +52,13 @@ local Config = Shared:WaitForChild("Config")
 local AttackConfig = require(Config:WaitForChild("AttackConfig"))
 local NetConfig = require(Config:WaitForChild("NetConfig"))
 local PetConfig = require(Config:WaitForChild("PetConfig"))
+local ExperimentConfig = require(Config:WaitForChild("ExperimentConfig"))
 
+local DamageService = require(script.Parent:WaitForChild("DamageService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
-local RateLimit = require(script.Parent:WaitForChild("Core"):WaitForChild("RateLimit"))
+local Core = script.Parent:WaitForChild("Core")
+local HitRules = require(Core:WaitForChild("HitRules"))
+local RateLimit = require(Core:WaitForChild("RateLimit"))
 local PetModels = script.Parent:WaitForChild("PetModels")
 
 -- Non-gameplay constants.
@@ -55,12 +70,22 @@ local GROUND_RAY_UP = 8 -- the ground ray starts this far above the goal...
 local GROUND_RAY_LENGTH = 40 -- ...and looks this far down
 local ATTACK_SLACK = 1 -- studs: a pet parked at its range still counts as in range
 local RANGED_HIT_SOUND = "" -- no EffectsConfig sound for bolts yet: sparks only
+local STUN_COLOR = Color3.fromRGB(255, 220, 60) -- stunned pets glow yellow (cosmetic)
+local REGROUP_DISTANCE = 30 -- studs: a pet further than this from its player is moved next to them
+local PET_FELL_MESSAGE = "%s fell! It's out for the rest of this stage."
+local NO_EQUIP_IN_STAGE_MESSAGE = "You can't change pets during a stage."
+local SKILL_STUNNED_MESSAGE = "%s is stunned!"
+local SKILL_NO_TARGET_MESSAGE = "No enemy for %s to hit."
+local SKILL_TOO_FAR_MESSAGE = "Too far away for %s's %s."
+local MAX_SKILL_SLOT = 10 -- far above any real slot count: rejects junk numbers early
 
 type PetDef = PetConfig.PetDef
+type PetSkillDef = ExperimentConfig.PetSkillDef
 
 -- One spawned pet (one life of it: a respawn is a new record).
 type ActivePet = {
 	uid: string,
+	petId: string, -- the pet TYPE (PetConfig.Pets key), e.g. "EmberPup"
 	def: PetDef,
 	owner: Player,
 	model: Model,
@@ -72,6 +97,9 @@ type ActivePet = {
 	maxHealth: number,
 	health: number,
 	nextAttackAt: number,
+	stunnedUntil: number, -- server time; stunned while now() < this
+	skillReadyAt: number, -- server time; EXPERIMENTAL pet skill usable again from this
+	slot: number, -- equip slot (1 = key 1); 0 until the first update
 	alive: boolean,
 }
 
@@ -81,6 +109,8 @@ type Owner = {
 	root: BasePart?, -- nil while dead / no character
 	pets: { [string]: ActivePet }, -- uid -> spawned pet
 	commandTarget: Model?, -- set by R; nil = default targeting
+	inStage: boolean, -- in a stage run (see setInStage)
+	deadForStage: { [string]: boolean }, -- uids killed this run: not respawned until it ends
 }
 
 local PetService = {}
@@ -93,6 +123,7 @@ local limiters: { [string]: RateLimit.Limiter } = {
 	RequestPetInventory = RateLimit.new(NetConfig.RateLimit.RequestPetInventory),
 	RequestEquipPet = RateLimit.new(NetConfig.RateLimit.RequestEquipPet),
 	RequestPetCommand = RateLimit.new(NetConfig.RateLimit.RequestPetCommand),
+	RequestPetSkill = RateLimit.new(NetConfig.RateLimit.RequestPetSkill),
 }
 
 local function now(): number
@@ -112,7 +143,14 @@ end
 local function getOwner(player: Player): Owner
 	local owner = owners[player]
 	if not owner then
-		owner = { player = player, root = nil, pets = {}, commandTarget = nil }
+		owner = {
+			player = player,
+			root = nil,
+			pets = {},
+			commandTarget = nil,
+			inStage = false,
+			deadForStage = {},
+		}
 		owners[player] = owner
 	end
 	return owner
@@ -229,8 +267,8 @@ end
 local function spawnPet(owner: Owner, uid: string)
 	local data = DataService.get(owner.player)
 	local root = owner.root
-	if not data or not root or owner.pets[uid] then
-		return -- no data yet, no character, or already out
+	if not data or not root or owner.pets[uid] or owner.deadForStage[uid] then
+		return -- no data yet, no character, already out, or killed earlier this stage
 	end
 	local record = data.OwnedPets[uid]
 	local def: PetDef? = if record then PetConfig.Pets[record.Id] else nil
@@ -283,6 +321,7 @@ local function spawnPet(owner: Owner, uid: string)
 
 	local pet: ActivePet = {
 		uid = uid,
+		petId = record.Id,
 		def = def,
 		owner = owner.player,
 		model = model,
@@ -294,10 +333,14 @@ local function spawnPet(owner: Owner, uid: string)
 		maxHealth = 1,
 		health = 1,
 		nextAttackAt = 0,
+		stunnedUntil = 0,
+		skillReadyAt = 0,
+		slot = 0,
 		alive = true,
 	}
-	-- Read by the client for the name tag and health bar.
+	-- Read by the client for the name tag and health bar (and the skill buttons).
 	model:SetAttribute("PetName", def.DisplayName)
+	model:SetAttribute("PetId", record.Id)
 	model:SetAttribute("OwnerId", owner.player.UserId)
 	applyLevel(pet, record.Xp)
 
@@ -340,8 +383,15 @@ local function onPetKilled(pet: ActivePet)
 	local owner = owners[pet.owner]
 	local uid = pet.uid
 	despawn(pet)
-	-- Outside a stage a dead pet comes back after a while (M4 will keep it dead for the
-	-- rest of a stage instead). Only if it's still equipped and nothing respawned it.
+	-- In a stage a killed pet stays gone until the run ends (design decision).
+	if owner and owner.inStage then
+		owner.deadForStage[uid] = true
+		Net.Notify:FireClient(owner.player, string.format(PET_FELL_MESSAGE, pet.def.DisplayName))
+		return
+	end
+	-- Outside a stage a dead pet comes back after a while. Only if it's still equipped
+	-- and nothing respawned it (spawnPet also skips it if a stage began meanwhile and
+	-- it died in there).
 	task.delay(PetConfig.RespawnDelay, function()
 		if owner and owners[owner.player] == owner then
 			local data = DataService.get(owner.player)
@@ -365,6 +415,76 @@ function PetService.damage(model: Model, amount: number): boolean
 		return true
 	end
 	return false
+end
+
+-- Stuns a spawned pet for `seconds`: it holds still and doesn't attack. For enemy shouts.
+-- A second stun while stunned extends it (never shortens it).
+function PetService.stun(model: Model, seconds: number)
+	local pet = petByModel[model]
+	if not pet or not pet.alive or not (seconds > 0) then
+		return
+	end
+	pet.stunnedUntil = math.max(pet.stunnedUntil, now() + seconds)
+	-- Replicates, so the client could show it (e.g. on the health bar) later.
+	model:SetAttribute("StunnedUntil", pet.stunnedUntil)
+	playCosmetic("petStun", function()
+		local glow = Instance.new("Highlight")
+		glow.Name = "StunGlow"
+		glow.FillColor = STUN_COLOR
+		glow.OutlineColor = STUN_COLOR
+		glow.FillTransparency = 0.5
+		glow.Parent = model
+		task.delay(seconds, function()
+			glow:Destroy()
+		end)
+	end)
+end
+
+-- Heals every spawned pet of `player` to full. For StageService after a cleared room.
+function PetService.healAll(player: Player)
+	local owner = owners[player]
+	if not owner then
+		return
+	end
+	for _, pet in owner.pets do
+		if pet.alive then
+			pet.health = pet.maxHealth
+			pet.model:SetAttribute("Health", pet.health)
+		end
+	end
+end
+
+-- Moves pets that are far from their player (e.g. the player was just teleported) right
+-- next to them, instead of letting them fly the whole way through walls.
+local function regroup(owner: Owner)
+	local root = owner.root
+	if not root then
+		return
+	end
+	for _, pet in owner.pets do
+		if pet.alive and (pet.root.Position - root.Position).Magnitude > REGROUP_DISTANCE then
+			local spot = root.CFrame * CFrame.new(0, PetConfig.HoverHeight, PetConfig.FollowDistance)
+			pet.model:PivotTo(spot)
+			pet.align.Position = spot.Position
+		end
+	end
+end
+
+-- StageService calls this when `player` joins (true) or leaves (false) a stage run.
+-- Leaving forgets which pets died, so they all come back, healed.
+function PetService.setInStage(player: Player, inStage: boolean)
+	local owner = owners[player]
+	if not owner then
+		return
+	end
+	owner.inStage = inStage
+	owner.commandTarget = nil
+	if not inStage then
+		table.clear(owner.deadForStage)
+		syncSpawned(owner)
+		PetService.healAll(player)
+	end
+	regroup(owner)
 end
 
 local function grantXp(pet: ActivePet, amount: number)
@@ -391,9 +511,9 @@ local function attack(pet: ActivePet, target: Model, targetRoot: BasePart)
 	if not humanoid or humanoid.Health <= 0 then
 		return
 	end
-	local before = humanoid.Health
-	humanoid:TakeDamage(pet.damage)
-	if before > 0 and humanoid.Health <= 0 then
+	-- DamageService also plays the flinch, damage number and stagger build-up.
+	local _, killed = DamageService.hitEnemy(target, pet.damage, "Pet")
+	if killed then
 		grantXp(pet, PetConfig.XpPerKill) -- this pet landed the killing blow
 	end
 
@@ -406,10 +526,6 @@ local function attack(pet: ActivePet, target: Model, targetRoot: BasePart)
 		local contact = if toward.Magnitude > 1e-3 then targetRoot.Position - toward.Unit * 1.2 else targetRoot.Position
 		Net.HitEffect:FireAllClients(contact, AttackConfig.HitSound)
 	end
-	-- Enemies are animated by the server (no client owns them).
-	playCosmetic("petHitFlinch", function()
-		Animations.playReaction(target, "Flinch")
-	end)
 end
 
 -- The point `distance` studs from `targetPos`, on the pet's side of the target.
@@ -422,6 +538,21 @@ local function parkingSpot(petPos: Vector3, targetPos: Vector3, playerPos: Vecto
 		away = Vector3.new(0, 0, 1)
 	end
 	return targetPos + away.Unit * distance
+end
+
+-- What `owner`'s pets fight right now: the R target while it's alive and within the
+-- leash, else the living enemy closest to the player. Also used by pet skills.
+local function currentTarget(owner: Owner, playerPos: Vector3): (Model?, BasePart?)
+	local command = owner.commandTarget
+	if command then
+		local root = enemyRoot(command)
+		if root and (root.Position - playerPos).Magnitude <= PetConfig.LeashRange then
+			return command, root
+		end
+		owner.commandTarget = nil -- dead or too far: back to default targeting
+	end
+	local target = closestEnemy(playerPos, PetConfig.AggroRange)
+	return target, if target then enemyRoot(target) else nil
 end
 
 local function update()
@@ -465,21 +596,7 @@ local function update()
 		-- The player's feet, roughly: the fallback "ground" when a ray finds nothing.
 		local floorY = playerPos.Y - 3
 
-		-- R target first, while it's alive and within the leash; else the default target.
-		local target: Model? = nil
-		local command = owner.commandTarget
-		if command then
-			local root = enemyRoot(command)
-			if root and (root.Position - playerPos).Magnitude <= PetConfig.LeashRange then
-				target = command
-			else
-				owner.commandTarget = nil -- dead or too far: back to default targeting
-			end
-		end
-		if not target then
-			target = closestEnemy(playerPos, PetConfig.AggroRange)
-		end
-		local targetRoot = if target then enemyRoot(target) else nil
+		local target, targetRoot = currentTarget(owner, playerPos)
 
 		-- Follow slots in equip order, so pets don't swap places every frame.
 		local data = DataService.get(owner.player)
@@ -495,9 +612,16 @@ local function update()
 				continue
 			end
 			slot += 1
+			if pet.slot ~= slot then
+				pet.slot = slot
+				pet.model:SetAttribute("Slot", slot) -- which key fires its skill
+			end
 			local petPos = pet.root.Position
 
-			if target and targetRoot then
+			if t < pet.stunnedUntil then
+				-- Stunned by a shout: hold still where it is, no attacks.
+				pet.align.Position = petPos
+			elseif target and targetRoot then
 				local fraction = if pet.def.Kind == "Ranged"
 					then PetConfig.RangedParkFraction
 					else PetConfig.MeleeParkFraction
@@ -521,6 +645,102 @@ local function update()
 				pet.align.Position = hover(point, floorY)
 				pet.orient.CFrame = playerRoot.CFrame.Rotation
 			end
+		end
+	end
+end
+
+---------------------------------------------------------------------------------------
+-- EXPERIMENTAL pet skills (ExperimentConfig.PetSkills, not final)
+---------------------------------------------------------------------------------------
+
+-- Every living enemy in the world (for bursts and chains).
+local function livingEnemies(): { Model }
+	local list: { Model } = {}
+	for _, instance in CollectionService:GetTagged(Tags.Enemy) do
+		if instance:IsA("Model") and enemyRoot(instance) then
+			table.insert(list, instance)
+		end
+	end
+	return list
+end
+
+-- Who a skill hits: the target, plus everyone in its burst, plus its chain.
+local function skillVictims(skill: PetSkillDef, target: Model, targetRoot: BasePart): { Model }
+	if skill.ChainCount > 0 then
+		local function distance(a: Model, b: Model): number
+			local ra, rb = enemyRoot(a), enemyRoot(b)
+			return if ra and rb then (ra.Position - rb.Position).Magnitude else math.huge
+		end
+		return HitRules.chainTargets(target, livingEnemies(), skill.ChainCount, skill.ChainRange, distance)
+	end
+	local victims: { Model } = { target }
+	if skill.Radius > 0 then
+		for _, enemy in livingEnemies() do
+			local root = enemyRoot(enemy)
+			if enemy ~= target and root and (root.Position - targetRoot.Position).Magnitude <= skill.Radius then
+				table.insert(victims, enemy)
+			end
+		end
+	end
+	return victims
+end
+
+-- `player` pressed key `slot`: fire the skill of their pet in that equip slot.
+-- Everything is checked here; a refusal tells them why (except a missing pet, where
+-- the client shows no button anyway).
+local function useSkill(player: Player, slot: number)
+	local owner = owners[player]
+	local data = DataService.get(player)
+	local playerRoot = if owner then owner.root else nil
+	local uid = if data then data.EquippedPets[slot] else nil
+	local pet = if owner and uid then owner.pets[uid] else nil
+	if not (owner and playerRoot and pet and pet.alive) then
+		return
+	end
+	local skill: PetSkillDef? = ExperimentConfig.PetSkills.Skills[pet.petId]
+	local t = now()
+	if not skill or t < pet.skillReadyAt then
+		return -- no skill for this pet type, or still cooling down
+	end
+	local name = pet.def.DisplayName
+	if t < pet.stunnedUntil then
+		Net.Notify:FireClient(player, string.format(SKILL_STUNNED_MESSAGE, name))
+		return
+	end
+	local target, targetRoot = currentTarget(owner, playerRoot.Position)
+	if not (target and targetRoot) then
+		Net.Notify:FireClient(player, string.format(SKILL_NO_TARGET_MESSAGE, name))
+		return
+	end
+	if flat(targetRoot.Position - pet.root.Position).Magnitude > skill.Range then
+		Net.Notify:FireClient(player, string.format(SKILL_TOO_FAR_MESSAGE, name, skill.DisplayName))
+		return
+	end
+
+	-- Cooldown starts now, whatever happens next.
+	pet.skillReadyAt = t + skill.Cooldown
+	pet.model:SetAttribute("SkillReadyAt", pet.skillReadyAt)
+
+	local victims = skillVictims(skill, target, targetRoot)
+	-- The look first, so it isn't delayed by deaths. Bolt path: a chain goes pet -> each
+	-- enemy in turn; a burst flies pet -> target and bursts there (ring drawn at the end).
+	local points: { Vector3 } = { pet.root.Position, targetRoot.Position }
+	if skill.ChainCount > 0 then
+		for i = 2, #victims do
+			local root = enemyRoot(victims[i])
+			if root then
+				table.insert(points, root.Position)
+			end
+		end
+	end
+	Net.PetSkillFx:FireAllClients(skill.Id, points, skill.Radius)
+
+	local damage = pet.damage * skill.DamageMultiplier
+	for _, victim in victims do
+		-- DamageService rolls the crit and does numbers, stagger and flinch per enemy.
+		local _, killed = DamageService.hitEnemy(victim, damage, "Pet")
+		if killed then
+			grantXp(pet, PetConfig.XpPerKill)
 		end
 	end
 end
@@ -632,10 +852,17 @@ function PetService.init()
 		if not (data and record) then
 			return
 		end
+		local owner = owners[player]
+		if owner and owner.inStage then
+			-- No swaps mid-run (a dead pet would be swapped for a fresh one). Resend the
+			-- list so the menu snaps back to the real equipped state.
+			Net.Notify:FireClient(player, NO_EQUIP_IN_STAGE_MESSAGE)
+			sendInventory(player)
+			return
+		end
 		data.EquippedPets = if equip
 			then PetRules.equip(data.EquippedPets, uid, data.PetSlots)
 			else PetRules.unequip(data.EquippedPets, uid)
-		local owner = owners[player]
 		if owner then
 			syncSpawned(owner)
 		end
@@ -663,6 +890,18 @@ function PetService.init()
 			return
 		end
 		owner.commandTarget = target
+	end)
+
+	-- (slot: number) EXPERIMENTAL: keys 1-N fire the skill of the pet in that slot.
+	Net.RequestPetSkill.OnServerEvent:Connect(function(player, slot: unknown)
+		-- A whole number in a sane range (rejects NaN, 1.5, -3, 1e9).
+		if typeof(slot) ~= "number" or slot % 1 ~= 0 or slot < 1 or slot > MAX_SKILL_SLOT then
+			return
+		end
+		if not ExperimentConfig.PetSkills.Enabled or not allowed(player, "RequestPetSkill") then
+			return
+		end
+		useSkill(player, slot)
 	end)
 
 	RunService.Heartbeat:Connect(update)

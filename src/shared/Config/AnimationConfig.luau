@@ -24,12 +24,21 @@ local AnimationConfig = {
 		Fists_M1_3 = "rbxassetid://83199594870573",
 		Flinch_1 = "rbxassetid://71900688132697",
 		Flinch_2 = "rbxassetid://71200372140083",
+		-- Roblox's own default R15 walk and idle (public, usable in any game). Read from
+		-- the Animate script inside a rig built by CreateHumanoidModelFromDescription
+		-- (2026-12-04). Played by the server on enemies, which have no running Animate.
+		Walk = "rbxassetid://913402848",
+		Idle = "rbxassetid://507766388",
 	} :: { [string]: string },
 
 	-- Reaction name -> animation(s). A list = alternate between them, so two flinches in a
 	-- row don't look identical.
 	Reactions = {
 		Flinch = { "Flinch_1", "Flinch_2" },
+		-- EXPERIMENTAL stagger (ExperimentConfig, not final). Hand-keyed kneel, generated
+		-- 2026-12-04; Studio-only for now: it has no published id, so a live server would
+		-- warn and skip it until it's uploaded and its id added to Published above.
+		Stagger = { "Stagger_Kneel" },
 	} :: { [string]: { string } },
 
 	-- Dash animation per direction (shared/Core/DashDirection picks the direction).

@@ -388,6 +388,12 @@ function ActionController.init()
 	UserInputService.InputEnded:Connect(onInputEnded)
 	RunService.RenderStepped:Connect(onRenderStep)
 	Net.ActionRejected.OnClientEvent:Connect(onRejected)
+	-- EXPERIMENTAL perfect dodge (ExperimentConfig, not final): the server refreshed our
+	-- dash, so drop the local cooldown prediction too (or the next press would be blocked
+	-- here before it ever reached the server).
+	Net.PerfectDodge.OnClientEvent:Connect(function()
+		state.dashReadyAt = 0
+	end)
 end
 
 return ActionController

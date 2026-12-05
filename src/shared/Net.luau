@@ -66,12 +66,28 @@ local Net = {
 	RequestPetInventory = remote("RequestPetInventory"), -- () send me my pets (menu opened / joined)
 	RequestEquipPet = remote("RequestEquipPet"), -- (uid: string, equip: boolean) equip or unequip one pet
 	RequestPetCommand = remote("RequestPetCommand"), -- (target: Model) R: send my pets at my locked-on target
+	-- EXPERIMENTAL (ExperimentConfig.PetSkills): (slot: number) keys 1-N: fire the skill of
+	-- my pet in equip slot N
+	RequestPetSkill = remote("RequestPetSkill"),
 
 	-- Server -> client
 	ActionRejected = remote("ActionRejected"), -- (kind: string) the server refused an action the client predicted
 	HitEffect = unreliable("HitEffect"), -- (position: Vector3, sound: string) sparks + sound, to everyone
 	PetInventory = remote("PetInventory"), -- ({ PetEntry }) your pets changed (see PetService.inventoryFor)
 	PetShot = unreliable("PetShot"), -- (from: Vector3, to: Vector3) a ranged pet fired: draw the bolt, to everyone
+	Notify = remote("Notify"), -- (text: string) show a top-centre message ("Room 2 cleared!")
+	EnemyShot = unreliable("EnemyShot"), -- (from: Vector3, to: Vector3) a ranged enemy fired: draw its bolt
+	-- (position: Vector3, radius: number, kind: "Shout" | "Blast") a shout or an elite's
+	-- explosion landed: draw the ring
+	AreaRing = unreliable("AreaRing"),
+	-- EXPERIMENTAL (ExperimentConfig, not final):
+	DamageNumber = unreliable("DamageNumber"), -- (position: Vector3, amount: number, kind: string) to everyone
+	-- (target: Model, kind: "Hit" | "Heavy" | "Stagger") YOUR hit landed: hit-stop + shake
+	HitConfirm = unreliable("HitConfirm"),
+	PerfectDodge = remote("PerfectDodge"), -- () you dashed through an attack: buff on, dash refreshed
+	-- (skillId: string, points: { Vector3 }, radius: number) a pet used its skill: draw a
+	-- bolt through the points (pet first) and, if radius > 0, a burst ring at the last one
+	PetSkillFx = unreliable("PetSkillFx"),
 }
 
 if IS_SERVER then
