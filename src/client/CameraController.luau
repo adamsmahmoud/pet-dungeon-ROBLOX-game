@@ -14,6 +14,8 @@
 	   On PC the mouse is also locked to the middle of the screen (MouseBehavior.LockCenter),
 	   so moving the mouse turns the camera, like Roblox's Shift-lock. (Roblox's own
 	   Shift-lock toggle is disabled in default.project.json; Shift is sprint here.)
+	   A menu that needs clicking (the pets menu) frees the mouse while it's open with
+	   CameraController.setMouseFree(true), or its buttons could never be clicked.
 
 	2. Shoulder camera (not locked on). The camera is slid a little to the right, in the
 	   CAMERA's own directions, so your character doesn't block the middle of the screen.
@@ -76,6 +78,7 @@ local player = Players.LocalPlayer
 local lockTarget: BasePart? = nil
 local lastLockDirection = Vector3.new(0, 0, -1)
 local wasLocked = false
+local mouseFree = false -- true while a menu needs the cursor
 local lockedFor = 0 -- seconds since the current lock started
 
 local wallParams = RaycastParams.new()
@@ -88,6 +91,12 @@ function CameraController.setLockTarget(part: BasePart?)
 		lockedFor = 0 -- a new target: swing over smoothly again
 	end
 	lockTarget = part
+end
+
+-- Called by menus: true = let the mouse move freely (to click buttons), false = lock it
+-- to the middle again.
+function CameraController.setMouseFree(free: boolean)
+	mouseFree = free
 end
 
 -- Frame-rate independent easing: how far to move toward a goal this frame.
@@ -168,7 +177,7 @@ local function step(dt: number)
 	-- Re-applied every frame: Roblox's own camera scripts reset MouseBehavior otherwise.
 	-- Only with a mouse: on a phone there's no cursor to lock.
 	if UserInputService.MouseEnabled then
-		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		UserInputService.MouseBehavior = if mouseFree then Enum.MouseBehavior.Default else Enum.MouseBehavior.LockCenter
 	end
 
 	updateFov(camera, humanoid, dt)

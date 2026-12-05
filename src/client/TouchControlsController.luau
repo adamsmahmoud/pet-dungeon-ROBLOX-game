@@ -1,7 +1,7 @@
 --!strict
 --[[
-	TouchControlsController (client, phones and tablets only): the on-screen ATTACK, DASH
-	and SPRINT buttons.
+	TouchControlsController (client, phones and tablets only): the on-screen ATTACK, DASH,
+	SPRINT and SIC 'EM (R pet command) buttons.
 
 	Why our own buttons instead of ContextActionService's built-in touch buttons: those
 	are positioned inside Roblox's small button frame next to the jump button, not on the
@@ -23,6 +23,7 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local ActionController = require(script.Parent:WaitForChild("ActionController"))
+local PetController = require(script.Parent:WaitForChild("PetController"))
 
 -- Small-screen rule, matching Roblox's own touch controls.
 local SMALL_SCREEN_SIDE = 500
@@ -30,13 +31,21 @@ local SMALL_SCREEN_SIDE = 500
 -- Button layout per screen size. Offsets are pixels from the bottom-right corner to the
 -- button's bottom-right corner. Roblox's jump button sits at about (25, 20) size 70 on a
 -- small screen and (50, 90) size 120 on a bigger one; these go left of and above it.
-type Layout = { size: number, smallSize: number, attack: Vector2, dash: Vector2, sprint: Vector2 }
+type Layout = {
+	size: number,
+	smallSize: number,
+	attack: Vector2,
+	dash: Vector2,
+	sprint: Vector2,
+	command: Vector2,
+}
 local SMALL_LAYOUT: Layout = {
 	size = 76, -- ATTACK (the button pressed most, so the biggest)
 	smallSize = 58, -- DASH and SPRINT
 	attack = Vector2.new(105, 15),
 	dash = Vector2.new(30, 100),
 	sprint = Vector2.new(110, 105),
+	command = Vector2.new(190, 15), -- left of ATTACK
 }
 local LARGE_LAYOUT: Layout = {
 	size = 120,
@@ -44,6 +53,7 @@ local LARGE_LAYOUT: Layout = {
 	attack = Vector2.new(185, 80),
 	dash = Vector2.new(60, 220),
 	sprint = Vector2.new(190, 215),
+	command = Vector2.new(320, 80), -- left of ATTACK
 }
 
 local BUTTON_COLOR = Color3.fromRGB(25, 25, 35)
@@ -111,9 +121,11 @@ function TouchControlsController.init()
 	local attack = makeButton(gui, "ATTACK", layout.size, layout.attack)
 	local dash = makeButton(gui, "DASH", layout.smallSize, layout.dash)
 	local sprint = makeButton(gui, "SPRINT", layout.smallSize, layout.sprint)
+	local command = makeButton(gui, "SIC 'EM", layout.smallSize, layout.command)
 
 	onPress(attack, ActionController.attack)
 	onPress(dash, ActionController.dash)
+	onPress(command, PetController.command)
 	onPress(sprint, function()
 		ActionController.toggleSprint()
 		-- Sprint is a toggle on touch, so show whether it's on.

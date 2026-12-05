@@ -13,6 +13,9 @@
 local Tags = {
 	-- Anything players and pets may attack. Must be a Model with a Humanoid.
 	Enemy = "Enemy",
+	-- A spawned pet Model (server-made). Enemies use it to find pets to attack; the client
+	-- uses it to draw each pet's name and health bar.
+	Pet = "Pet",
 }
 
 return Tags

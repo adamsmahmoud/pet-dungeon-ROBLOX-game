@@ -1,7 +1,8 @@
 --!strict
 --[[
 	HudController (client, cosmetic): the gameplay HUD. For now, a health bar at the
-	bottom centre of the screen, replacing Roblox's default top-right health bar.
+	bottom centre of the screen, replacing Roblox's default top-right health bar, and
+	short top-centre messages (HudController.showMessage, e.g. "You must be locked on...").
 
 	How it stays correct across respawns:
 	- The ScreenGui sets ResetOnSpawn = false. Otherwise Roblox deletes any GUI in
@@ -32,6 +33,12 @@ local FULL_COLOR = Color3.fromRGB(90, 220, 110)
 local LOW_COLOR = Color3.fromRGB(235, 70, 60)
 local LOW_FRACTION = 0.3 -- below this the bar turns red
 local FILL_TWEEN = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local MESSAGE_TOP_GAP = 70 -- pixels below the top edge (clear of Roblox's top bar)
+local MESSAGE_HEIGHT = 34
+local MESSAGE_WIDTH_SCALE = 0.8
+local MESSAGE_SECONDS = 2.5 -- how long a message stays before fading
+local MESSAGE_FADE = TweenInfo.new(0.4)
+local MESSAGE_COLOR = Color3.fromRGB(255, 225, 120)
 
 local HudController = {}
 
@@ -39,6 +46,9 @@ local player = Players.LocalPlayer
 
 local fill: Frame
 local label: TextLabel
+local message: TextLabel
+local messageStroke: UIStroke
+local messageCount = 0 -- bumped per message, so an older message's timer can't hide a newer one
 local humanoidConnections: { RBXScriptConnection } = {}
 
 local function build()
@@ -96,7 +106,49 @@ local function build()
 	labelStroke.Thickness = 2
 	labelStroke.Parent = label
 
+	-- Top-centre message line, hidden until showMessage().
+	message = Instance.new("TextLabel")
+	message.Name = "Message"
+	message.AnchorPoint = Vector2.new(0.5, 0)
+	message.Position = UDim2.new(0.5, 0, 0, MESSAGE_TOP_GAP)
+	message.Size = UDim2.new(MESSAGE_WIDTH_SCALE, 0, 0, MESSAGE_HEIGHT)
+	message.BackgroundTransparency = 1
+	message.Font = Enum.Font.FredokaOne
+	message.TextScaled = true
+	message.TextColor3 = MESSAGE_COLOR
+	message.Text = ""
+	message.Visible = false
+	message.Parent = gui
+	messageStroke = Instance.new("UIStroke")
+	messageStroke.Color = FRAME_COLOR
+	messageStroke.Thickness = 2
+	messageStroke.Parent = message
+
 	gui.Parent = player:WaitForChild("PlayerGui")
+end
+
+-- Shows `text` at the top centre for a few seconds, replacing any message already there.
+function HudController.showMessage(text: string)
+	messageCount += 1
+	local mine = messageCount
+	message.Text = text
+	message.TextTransparency = 0
+	messageStroke.Transparency = 0
+	message.Visible = true
+	task.delay(MESSAGE_SECONDS, function()
+		if messageCount ~= mine then
+			return -- a newer message took over
+		end
+		-- The outline fades with the text (it has its own transparency).
+		TweenService:Create(messageStroke, MESSAGE_FADE, { Transparency = 1 }):Play()
+		local fade = TweenService:Create(message, MESSAGE_FADE, { TextTransparency = 1 })
+		fade.Completed:Connect(function()
+			if messageCount == mine then
+				message.Visible = false
+			end
+		end)
+		fade:Play()
+	end)
 end
 
 local function show(health: number, maxHealth: number)

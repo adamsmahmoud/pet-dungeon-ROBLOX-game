@@ -63,10 +63,15 @@ local Net = {
 	RequestM1 = remote("RequestM1"), -- () pressed attack
 	RequestDash = remote("RequestDash"), -- () pressed dash (the client moves itself; the server grants i-frames)
 	RequestSprint = remote("RequestSprint"), -- (held: boolean) started / stopped sprinting
+	RequestPetInventory = remote("RequestPetInventory"), -- () send me my pets (menu opened / joined)
+	RequestEquipPet = remote("RequestEquipPet"), -- (uid: string, equip: boolean) equip or unequip one pet
+	RequestPetCommand = remote("RequestPetCommand"), -- (target: Model) R: send my pets at my locked-on target
 
 	-- Server -> client
 	ActionRejected = remote("ActionRejected"), -- (kind: string) the server refused an action the client predicted
 	HitEffect = unreliable("HitEffect"), -- (position: Vector3, sound: string) sparks + sound, to everyone
+	PetInventory = remote("PetInventory"), -- ({ PetEntry }) your pets changed (see PetService.inventoryFor)
+	PetShot = unreliable("PetShot"), -- (from: Vector3, to: Vector3) a ranged pet fired: draw the bolt, to everyone
 }
 
 if IS_SERVER then

@@ -1,6 +1,7 @@
 --!strict
 --[[
-	EffectsController (client, cosmetic): hit sparks, a flash and a sound.
+	EffectsController (client, cosmetic): hit sparks, a flash and a sound, and the glowing
+	bolt a ranged pet fires (Net.PetShot(from, to)).
 
 	The server fires Net.HitEffect(position, sound) to every client when a hit lands; each
 	client draws it locally. The remote is "unreliable" (may drop under bad network), which
@@ -11,6 +12,7 @@
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -28,6 +30,10 @@ local EFFECT_LIFETIME = 0.6 -- seconds before the effect part is removed
 local LIGHT_SECONDS = 0.08
 local MAX_SOUND_SECONDS = 0.6 -- long sound files are cut off after this
 local SOUND_MAX_DISTANCE = 120
+local BOLT_COLOR = Color3.fromRGB(150, 220, 255)
+local BOLT_SIZE = 0.7
+local BOLT_SPEED = 120 -- studs/s; only the look: the server already dealt the damage
+local BOLT_MAX_DISTANCE = 200 -- anything longer is a bad value: ignore it
 
 local EffectsController = {}
 
@@ -83,7 +89,46 @@ local function spawnEffect(position: Vector3, soundName: string)
 	task.delay(EFFECT_LIFETIME, part.Destroy, part)
 end
 
+-- A small neon ball that flies from the pet to the target, then disappears.
+local function spawnBolt(from: Vector3, to: Vector3)
+	local distance = (to - from).Magnitude
+	if distance > BOLT_MAX_DISTANCE then
+		return
+	end
+	local bolt = Instance.new("Part")
+	bolt.Shape = Enum.PartType.Ball
+	bolt.Material = Enum.Material.Neon
+	bolt.Color = BOLT_COLOR
+	bolt.Size = Vector3.one * BOLT_SIZE
+	bolt.Anchored = true
+	bolt.CanCollide = false
+	bolt.CanQuery = false
+	bolt.CanTouch = false
+	bolt.Position = from
+	bolt.Parent = Workspace
+	local tween = TweenService:Create(bolt, TweenInfo.new(distance / BOLT_SPEED, Enum.EasingStyle.Linear), {
+		Position = to,
+	})
+	tween.Completed:Connect(function()
+		bolt:Destroy()
+	end)
+	tween:Play()
+end
+
 function EffectsController.init()
+	Net.PetShot.OnClientEvent:Connect(function(from: unknown, to: unknown)
+		if typeof(from) ~= "Vector3" or typeof(to) ~= "Vector3" then
+			return
+		end
+		local function run(): ...any
+			spawnBolt(from, to)
+			return
+		end
+		local ok, err = pcall(run)
+		if not ok then
+			warn(`[cosmetic:petShot] {err}`)
+		end
+	end)
 	Net.HitEffect.OnClientEvent:Connect(function(position: unknown, sound: unknown)
 		if typeof(position) ~= "Vector3" or typeof(sound) ~= "string" then
 			return

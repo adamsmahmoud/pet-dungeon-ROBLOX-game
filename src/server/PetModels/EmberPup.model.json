@@ -1,0 +1,355 @@
+{
+	"className": "Model",
+	"children": [
+		{
+			"name": "Root",
+			"className": "Part",
+			"properties": {
+				"Shape": "Ball",
+				"Size": [
+					2.4,
+					2.4,
+					2.4
+				],
+				"Color": [
+					0.9215686274509803,
+					0.47058823529411764,
+					0.19607843137254902
+				],
+				"Material": "SmoothPlastic",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							0,
+							0,
+							0
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "Belly",
+			"className": "Part",
+			"properties": {
+				"Shape": "Ball",
+				"Size": [
+					1.6,
+					1.6,
+					1.6
+				],
+				"Color": [
+					1.0,
+					0.7843137254901961,
+					0.5490196078431373
+				],
+				"Material": "SmoothPlastic",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							0,
+							-0.3,
+							-0.55
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "EarL",
+			"className": "Part",
+			"properties": {
+				"Shape": "Block",
+				"Size": [
+					0.5,
+					0.8,
+					0.3
+				],
+				"Color": [
+					0.7843137254901961,
+					0.3137254901960784,
+					0.13725490196078433
+				],
+				"Material": "SmoothPlastic",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							-0.7,
+							1.2,
+							0
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "EarR",
+			"className": "Part",
+			"properties": {
+				"Shape": "Block",
+				"Size": [
+					0.5,
+					0.8,
+					0.3
+				],
+				"Color": [
+					0.7843137254901961,
+					0.3137254901960784,
+					0.13725490196078433
+				],
+				"Material": "SmoothPlastic",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							0.7,
+							1.2,
+							0
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "EyeL",
+			"className": "Part",
+			"properties": {
+				"Shape": "Ball",
+				"Size": [
+					0.35,
+					0.35,
+					0.35
+				],
+				"Color": [
+					0.0784313725490196,
+					0.0784313725490196,
+					0.09803921568627451
+				],
+				"Material": "SmoothPlastic",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							-0.45,
+							0.35,
+							-1.05
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "EyeR",
+			"className": "Part",
+			"properties": {
+				"Shape": "Ball",
+				"Size": [
+					0.35,
+					0.35,
+					0.35
+				],
+				"Color": [
+					0.0784313725490196,
+					0.0784313725490196,
+					0.09803921568627451
+				],
+				"Material": "SmoothPlastic",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							0.45,
+							0.35,
+							-1.05
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "Flame",
+			"className": "Part",
+			"properties": {
+				"Shape": "Ball",
+				"Size": [
+					0.8,
+					0.8,
+					0.8
+				],
+				"Color": [
+					1.0,
+					0.7843137254901961,
+					0.23529411764705882
+				],
+				"Material": "Neon",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							0,
+							0.2,
+							1.2
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		}
+	]
+}

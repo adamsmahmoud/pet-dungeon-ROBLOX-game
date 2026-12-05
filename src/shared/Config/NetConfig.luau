@@ -15,6 +15,9 @@ local NetConfig = {
 		RequestM1 = { Burst = 8, PerSecond = 8 }, -- a fast clicker manages ~6-7 per second
 		RequestDash = { Burst = 4, PerSecond = 3 }, -- the dash cooldown allows < 1 per second
 		RequestSprint = { Burst = 10, PerSecond = 10 }, -- press + release = 2 per tap
+		RequestPetInventory = { Burst = 3, PerSecond = 1 }, -- sent on join and when the menu opens
+		RequestEquipPet = { Burst = 5, PerSecond = 3 }, -- menu clicks
+		RequestPetCommand = { Burst = 4, PerSecond = 3 }, -- R presses
 	},
 }
 

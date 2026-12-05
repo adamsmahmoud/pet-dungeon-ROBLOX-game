@@ -34,7 +34,9 @@ local USE_LIVE_DATA_IN_STUDIO = false
 -- Shown to a player whose data couldn't be loaded safely.
 local KICK_MESSAGE = "Your data couldn't be loaded. Please rejoin in a moment."
 
-type PlayerData = DataConfig.PlayerData
+-- Exported so other services can name these types (e.g. DataService.PetRecord).
+export type PlayerData = DataConfig.PlayerData
+export type PetRecord = DataConfig.PetRecord
 -- The parts of a ProfileStore Profile we use. (Its own exported type is generic and
 -- mixes the data with a JSON type, which makes strict mode noisy; this is the same object.)
 type Profile = {

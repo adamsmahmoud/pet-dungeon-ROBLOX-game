@@ -1,0 +1,305 @@
+{
+	"className": "Model",
+	"children": [
+		{
+			"name": "Root",
+			"className": "Part",
+			"properties": {
+				"Shape": "Ball",
+				"Size": [
+					2,
+					2,
+					2
+				],
+				"Color": [
+					0.27450980392156865,
+					0.5882352941176471,
+					1.0
+				],
+				"Material": "SmoothPlastic",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							0,
+							0,
+							0
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "WingL",
+			"className": "Part",
+			"properties": {
+				"Shape": "Block",
+				"Size": [
+					1.6,
+					0.2,
+					0.9
+				],
+				"Color": [
+					0.5882352941176471,
+					0.8627450980392157,
+					1.0
+				],
+				"Material": "Neon",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							-1.5,
+							0.2,
+							0.1
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "WingR",
+			"className": "Part",
+			"properties": {
+				"Shape": "Block",
+				"Size": [
+					1.6,
+					0.2,
+					0.9
+				],
+				"Color": [
+					0.5882352941176471,
+					0.8627450980392157,
+					1.0
+				],
+				"Material": "Neon",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							1.5,
+							0.2,
+							0.1
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "Beak",
+			"className": "Part",
+			"properties": {
+				"Shape": "Block",
+				"Size": [
+					0.4,
+					0.3,
+					0.5
+				],
+				"Color": [
+					1.0,
+					0.8235294117647058,
+					0.23529411764705882
+				],
+				"Material": "SmoothPlastic",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							0,
+							0,
+							-1.1
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "EyeL",
+			"className": "Part",
+			"properties": {
+				"Shape": "Ball",
+				"Size": [
+					0.3,
+					0.3,
+					0.3
+				],
+				"Color": [
+					0.0784313725490196,
+					0.0784313725490196,
+					0.09803921568627451
+				],
+				"Material": "SmoothPlastic",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							-0.4,
+							0.35,
+							-0.85
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		},
+		{
+			"name": "EyeR",
+			"className": "Part",
+			"properties": {
+				"Shape": "Ball",
+				"Size": [
+					0.3,
+					0.3,
+					0.3
+				],
+				"Color": [
+					0.0784313725490196,
+					0.0784313725490196,
+					0.09803921568627451
+				],
+				"Material": "SmoothPlastic",
+				"CFrame": {
+					"CFrame": {
+						"position": [
+							0.4,
+							0.35,
+							-0.85
+						],
+						"orientation": [
+							[
+								1,
+								0,
+								0
+							],
+							[
+								0,
+								1,
+								0
+							],
+							[
+								0,
+								0,
+								1
+							]
+						]
+					}
+				},
+				"Anchored": false,
+				"CanCollide": false,
+				"CanTouch": false,
+				"Massless": true,
+				"TopSurface": "Smooth",
+				"BottomSurface": "Smooth"
+			}
+		}
+	]
+}

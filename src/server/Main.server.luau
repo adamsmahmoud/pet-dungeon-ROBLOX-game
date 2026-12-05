@@ -16,12 +16,14 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Net"))
 
 local DataService = require(script.Parent:WaitForChild("DataService"))
+local PetService = require(script.Parent:WaitForChild("PetService"))
 local PlayerCombatService = require(script.Parent:WaitForChild("PlayerCombatService"))
 local TrainingDummyService = require(script.Parent:WaitForChild("TrainingDummyService"))
 
--- Data first, so later systems (pets in M2) can rely on DataService.onLoaded.
+-- Data first, so later systems (pets) can rely on DataService.onLoaded.
 DataService.init()
 PlayerCombatService.init()
+PetService.init()
 TrainingDummyService.init()
 
 print("[Server] started")
