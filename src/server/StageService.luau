@@ -318,6 +318,7 @@ local function stats(coins: number, petXp: number): { [string]: number }
 		Rooms = math.max(roomIndex - 1, 0), -- rooms fully cleared before this moment
 		TotalRooms = #rooms,
 		Seconds = math.floor(now() - runStartedAt),
+		Enemies = EnemyService.defeatedCount(), -- the whole party's kills this run
 		Coins = coins,
 		PetXp = petXp,
 	}

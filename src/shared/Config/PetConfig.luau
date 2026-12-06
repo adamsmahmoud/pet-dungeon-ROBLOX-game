@@ -17,6 +17,7 @@ export type PetKind = "Melee" | "Ranged"
 export type PetDef = {
 	DisplayName: string,
 	Kind: PetKind,
+	Icon: string, -- its picture in the pets menu: an IconConfig.Images key (element icon for now)
 	Model: string, -- name of the model in ServerScriptService.Server.PetModels
 	BaseDamage: number,
 	DamagePerLevel: number,
@@ -30,6 +31,7 @@ local Pets: { [string]: PetDef } = {
 	EmberPup = {
 		DisplayName = "Ember Pup",
 		Kind = "Melee",
+		Icon = "Fire",
 		Model = "EmberPup",
 		BaseDamage = 12,
 		DamagePerLevel = 4,
@@ -41,6 +43,7 @@ local Pets: { [string]: PetDef } = {
 	Sparkwing = {
 		DisplayName = "Sparkwing",
 		Kind = "Ranged",
+		Icon = "Lightning",
 		Model = "Sparkwing",
 		BaseDamage = 8,
 		DamagePerLevel = 3,

@@ -38,6 +38,7 @@ export type PetSkillDef = {
 	Radius: number, -- > 0: also hits every enemy this close to the target
 	ChainCount: number, -- > 0: then jumps to this many more enemies
 	ChainRange: number, -- studs between one chained enemy and the next
+	Icon: string, -- its HUD button picture: an IconConfig.Images key
 }
 
 local ExperimentConfig = {
@@ -136,6 +137,7 @@ local ExperimentConfig = {
 				Radius = 10, -- studs around the target
 				ChainCount = 0,
 				ChainRange = 0,
+				Icon = "Fire",
 			},
 			-- Sparkwing's bolt jumps from its target to the next-closest enemies.
 			Sparkwing = {
@@ -147,6 +149,7 @@ local ExperimentConfig = {
 				Radius = 0,
 				ChainCount = 2, -- jumps to up to 2 more enemies...
 				ChainRange = 14, -- ...each within this many studs of the last one hit
+				Icon = "Lightning",
 			},
 		} :: { [string]: PetSkillDef },
 	},
@@ -218,6 +221,22 @@ local ExperimentConfig = {
 		PushDuration = 0.15, -- ...for this long (~5 studs)
 		LungeSpeed = 30, -- your step into the swing (~3 studs)
 		LungeDuration = 0.1,
+	},
+
+	-- The house style's motion (brain REF-2026-002), tried on the results screens and the
+	-- HUD's Pets / skill buttons. Cosmetic: switching one off just skips that effect.
+	UiMotion = {
+		-- Panels grow from nothing with a small overshoot (EasingStyle.Back).
+		PopIn = { Enabled = true, Duration = 0.4 },
+		-- Results numbers count up from 0, one row after another, each icon bumping
+		-- bigger for a moment as its number lands.
+		CountUp = { Enabled = true, Duration = 0.5, Gap = 0.12, IconBump = 1.3 },
+		-- Buttons grow a little under the mouse and shrink while pressed.
+		ButtonSquish = { Enabled = true, Hover = 1.06, Press = 0.9, Duration = 0.08 },
+		-- A light sweep crosses the results screen's main button every few seconds.
+		IdleShine = { Enabled = true, Every = 2.5, Duration = 0.6 },
+		-- The game behind the results screen blurs (BlurEffect.Size).
+		Blur = { Enabled = true, Size = 14, Duration = 0.4 },
 	},
 }
 

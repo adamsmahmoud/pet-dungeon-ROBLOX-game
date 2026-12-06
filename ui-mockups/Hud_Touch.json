@@ -1,0 +1,150 @@
+{
+ "style": "house",
+ "touch_controls": true,
+ "elements": [
+  {
+   "id": "HealthBar",
+   "type": "panel",
+   "parent": "screen",
+   "w": 410,
+   "h": 22,
+   "x": 0.5,
+   "y": 1,
+   "oy": -24,
+   "anchor": [
+    0.5,
+    1
+   ],
+   "centre": "x",
+   "colour": "#5adc6e"
+  },
+  {
+   "id": "PetsIcon",
+   "type": "icon",
+   "parent": "screen",
+   "w": 80,
+   "h": 80,
+   "ox": 20,
+   "y": 0.22,
+   "anchor": [
+    0,
+    0.5
+   ],
+   "image": "Paw/Paw 1st Outline"
+  },
+  {
+   "id": "PetsLabel",
+   "type": "label",
+   "parent": "screen",
+   "w": 100,
+   "h": 38,
+   "ox": 10,
+   "y": 0.22,
+   "oy": 42,
+   "text": "Pets",
+   "text_size": 26
+  },
+  {
+   "id": "Skill1Icon",
+   "type": "icon",
+   "parent": "screen",
+   "w": 80,
+   "h": 80,
+   "x": 0.5,
+   "ox": -85,
+   "y": 1,
+   "oy": -104,
+   "anchor": [
+    0.5,
+    1
+   ],
+   "image": "Fire/Fire 1st Outline_1"
+  },
+  {
+   "id": "Skill1Label",
+   "type": "label",
+   "parent": "screen",
+   "w": 160,
+   "h": 36,
+   "x": 0.5,
+   "ox": -85,
+   "y": 1,
+   "oy": -62,
+   "anchor": [
+    0.5,
+    1
+   ],
+   "text": "Ember Burst",
+   "text_size": 24
+  },
+  {
+   "id": "Skill1Key",
+   "type": "label",
+   "parent": "screen",
+   "w": 34,
+   "h": 38,
+   "x": 0.5,
+   "ox": -131,
+   "y": 1,
+   "oy": -150,
+   "anchor": [
+    0.5,
+    1
+   ],
+   "text": "1",
+   "text_size": 26,
+   "overhang": true
+  },
+  {
+   "id": "Skill2Icon",
+   "type": "icon",
+   "parent": "screen",
+   "w": 80,
+   "h": 80,
+   "x": 0.5,
+   "ox": 85,
+   "y": 1,
+   "oy": -104,
+   "anchor": [
+    0.5,
+    1
+   ],
+   "image": "Lighting/Lighting 1st Outline"
+  },
+  {
+   "id": "Skill2Label",
+   "type": "label",
+   "parent": "screen",
+   "w": 160,
+   "h": 36,
+   "x": 0.5,
+   "ox": 85,
+   "y": 1,
+   "oy": -62,
+   "anchor": [
+    0.5,
+    1
+   ],
+   "text": "Chain Spark",
+   "text_size": 24
+  },
+  {
+   "id": "Skill2Key",
+   "type": "label",
+   "parent": "screen",
+   "w": 34,
+   "h": 38,
+   "x": 0.5,
+   "ox": 39,
+   "y": 1,
+   "oy": -150,
+   "anchor": [
+    0.5,
+    1
+   ],
+   "text": "2",
+   "text_size": 26,
+   "overhang": true
+  }
+ ]
+}

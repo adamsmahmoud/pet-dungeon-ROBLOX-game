@@ -148,6 +148,9 @@ local enemies: { [Model]: Enemy } = {}
 local pending: { [string]: number } = {}
 -- Bumped by clearAll(), so an enemy that finishes building after a clear is thrown away.
 local generation = 0
+-- Enemies killed since the last clearAll() (one run): the results screen's
+-- "Enemies defeated" number. Boss adds count too.
+local defeated = 0
 local folder: Folder
 local random = Random.new()
 
@@ -1043,6 +1046,9 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 	end
 
 	humanoid.Died:Connect(function()
+		if enemy.alive then
+			defeated += 1 -- only a real kill; clearAll() already marked its enemies dead
+		end
 		enemy.alive = false
 		enemy.token += 1 -- cancels a wind-up in progress
 		enemies[model] = nil
@@ -1112,9 +1118,15 @@ function EnemyService.aliveCount(group: string): number
 	return count
 end
 
+-- Enemies killed since the last clearAll(), i.e. in the current run.
+function EnemyService.defeatedCount(): number
+	return defeated
+end
+
 -- Removes every enemy at once (a run ended or failed).
 function EnemyService.clearAll()
 	generation += 1
+	defeated = 0
 	table.clear(pending)
 	for model, enemy in enemies do
 		enemy.alive = false

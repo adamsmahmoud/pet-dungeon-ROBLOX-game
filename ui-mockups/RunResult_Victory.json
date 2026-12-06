@@ -1,0 +1,363 @@
+{
+  "style": "house",
+  "elements": [
+    {
+      "id": "Panel",
+      "type": "panel",
+      "parent": "screen",
+      "w": 600,
+      "h": 516,
+      "x": 0.5,
+      "y": 0.5,
+      "oy": 24,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "centre": "x",
+      "colour": "#ffb800",
+      "colour_top": "#ffe14d",
+      "gradient": "vertical",
+      "rings": [
+        [
+          5,
+          "#ff7a00"
+        ],
+        [
+          1.3,
+          "#0d0700"
+        ]
+      ]
+    },
+    {
+      "id": "Title",
+      "type": "label",
+      "parent": "screen",
+      "w": 460,
+      "h": 100,
+      "x": 0.5,
+      "y": 0.5,
+      "oy": -234.0,
+      "anchor": [
+        0.5,
+        0.5
+      ],
+      "centre": "x",
+      "overhang": true,
+      "text": "Victory!",
+      "text_size": 70
+    },
+    {
+      "id": "TimeRow",
+      "type": "panel",
+      "parent": "Panel",
+      "w": 520,
+      "h": 64,
+      "x": 0.5,
+      "oy": 78,
+      "anchor": [
+        0.5,
+        0
+      ],
+      "centre": "x",
+      "colour": "#d97a00"
+    },
+    {
+      "id": "TimeIcon",
+      "type": "icon",
+      "parent": "TimeRow",
+      "w": 48,
+      "h": 48,
+      "ox": 12,
+      "y": 0.5,
+      "anchor": [
+        0,
+        0.5
+      ],
+      "image": "Clock/Clock 1st Outline"
+    },
+    {
+      "id": "TimeName",
+      "type": "label",
+      "parent": "TimeRow",
+      "w": 280,
+      "h": 48,
+      "ox": 72,
+      "y": 0.5,
+      "anchor": [
+        0,
+        0.5
+      ],
+      "text": "Time",
+      "text_size": 32,
+      "align": "left"
+    },
+    {
+      "id": "TimeValue",
+      "type": "label",
+      "parent": "TimeRow",
+      "w": 120,
+      "h": 48,
+      "x": 1,
+      "ox": -16,
+      "y": 0.5,
+      "anchor": [
+        1,
+        0.5
+      ],
+      "text": "4:38",
+      "text_size": 32,
+      "align": "right"
+    },
+    {
+      "id": "RoomsRow",
+      "type": "panel",
+      "parent": "Panel",
+      "w": 520,
+      "h": 64,
+      "x": 0.5,
+      "oy": 154,
+      "anchor": [
+        0.5,
+        0
+      ],
+      "centre": "x",
+      "colour": "#d97a00"
+    },
+    {
+      "id": "RoomsIcon",
+      "type": "icon",
+      "parent": "RoomsRow",
+      "w": 48,
+      "h": 48,
+      "ox": 12,
+      "y": 0.5,
+      "anchor": [
+        0,
+        0.5
+      ],
+      "image": "Key/Golden Key 1st Outline"
+    },
+    {
+      "id": "RoomsName",
+      "type": "label",
+      "parent": "RoomsRow",
+      "w": 280,
+      "h": 48,
+      "ox": 72,
+      "y": 0.5,
+      "anchor": [
+        0,
+        0.5
+      ],
+      "text": "Rooms cleared",
+      "text_size": 32,
+      "align": "left"
+    },
+    {
+      "id": "RoomsValue",
+      "type": "label",
+      "parent": "RoomsRow",
+      "w": 120,
+      "h": 48,
+      "x": 1,
+      "ox": -16,
+      "y": 0.5,
+      "anchor": [
+        1,
+        0.5
+      ],
+      "text": "5 / 5",
+      "text_size": 32,
+      "align": "right"
+    },
+    {
+      "id": "EnemiesRow",
+      "type": "panel",
+      "parent": "Panel",
+      "w": 520,
+      "h": 64,
+      "x": 0.5,
+      "oy": 230,
+      "anchor": [
+        0.5,
+        0
+      ],
+      "centre": "x",
+      "colour": "#d97a00"
+    },
+    {
+      "id": "EnemiesIcon",
+      "type": "icon",
+      "parent": "EnemiesRow",
+      "w": 48,
+      "h": 48,
+      "ox": 12,
+      "y": 0.5,
+      "anchor": [
+        0,
+        0.5
+      ],
+      "image": "Sword/Sword 1st Outline"
+    },
+    {
+      "id": "EnemiesName",
+      "type": "label",
+      "parent": "EnemiesRow",
+      "w": 280,
+      "h": 48,
+      "ox": 72,
+      "y": 0.5,
+      "anchor": [
+        0,
+        0.5
+      ],
+      "text": "Enemies defeated",
+      "text_size": 32,
+      "align": "left"
+    },
+    {
+      "id": "EnemiesValue",
+      "type": "label",
+      "parent": "EnemiesRow",
+      "w": 120,
+      "h": 48,
+      "x": 1,
+      "ox": -16,
+      "y": 0.5,
+      "anchor": [
+        1,
+        0.5
+      ],
+      "text": "41",
+      "text_size": 32,
+      "align": "right"
+    },
+    {
+      "id": "RewardsRow",
+      "type": "panel",
+      "parent": "Panel",
+      "w": 520,
+      "h": 64,
+      "x": 0.5,
+      "oy": 306,
+      "anchor": [
+        0.5,
+        0
+      ],
+      "centre": "x",
+      "colour": "#d97a00"
+    },
+    {
+      "id": "RewardsIcon",
+      "type": "icon",
+      "parent": "RewardsRow",
+      "w": 48,
+      "h": 48,
+      "ox": 12,
+      "y": 0.5,
+      "anchor": [
+        0,
+        0.5
+      ],
+      "image": "Chest/Chest 1st Outline"
+    },
+    {
+      "id": "RewardsName",
+      "type": "label",
+      "parent": "RewardsRow",
+      "w": 140,
+      "h": 48,
+      "ox": 72,
+      "y": 0.5,
+      "anchor": [
+        0,
+        0.5
+      ],
+      "text": "Rewards",
+      "text_size": 32,
+      "align": "left"
+    },
+    {
+      "id": "RewardsValue2",
+      "type": "label",
+      "parent": "RewardsRow",
+      "w": 100,
+      "h": 48,
+      "x": 1,
+      "ox": -14,
+      "y": 0.5,
+      "anchor": [
+        1,
+        0.5
+      ],
+      "text": "+60",
+      "text_size": 32,
+      "align": "right"
+    },
+    {
+      "id": "RewardsIcon2",
+      "type": "icon",
+      "parent": "RewardsRow",
+      "w": 40,
+      "h": 40,
+      "x": 1,
+      "ox": -124,
+      "y": 0.5,
+      "anchor": [
+        1,
+        0.5
+      ],
+      "image": "Paw/Paw 1st Outline"
+    },
+    {
+      "id": "RewardsCoinIcon",
+      "type": "icon",
+      "parent": "RewardsRow",
+      "w": 40,
+      "h": 40,
+      "x": 1,
+      "ox": -258,
+      "y": 0.5,
+      "anchor": [
+        1,
+        0.5
+      ],
+      "image": "Coin/Golden Coin 1st Outline"
+    },
+    {
+      "id": "RewardsValue1",
+      "type": "label",
+      "parent": "RewardsRow",
+      "w": 74,
+      "h": 48,
+      "x": 1,
+      "ox": -174,
+      "y": 0.5,
+      "anchor": [
+        1,
+        0.5
+      ],
+      "text": "+120",
+      "text_size": 32,
+      "align": "right"
+    },
+    {
+      "id": "BackButton",
+      "type": "button",
+      "parent": "Panel",
+      "w": 300,
+      "h": 96,
+      "x": 0.5,
+      "y": 1,
+      "oy": -26,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "centre": "x",
+      "text": "Back to hub",
+      "text_size": 38
+    }
+  ]
+}
