@@ -1,13 +1,9 @@
 --!strict
 --[[
-	PetController (client): the R pet command, and the name + health bar over every pet.
+	PetController (client): the name + health bar over every pet.
 
-	R command
-	  PC: R | Gamepad: X | Mobile: the SIC 'EM button (TouchControlsController)
-	  Locked on (LockOnController) -> asks the server to send your pets at that enemy.
-	  Not locked on -> a top-centre message, and pets keep their default behaviour.
-	The client only ASKS: the server checks the target is a living enemy in range before
-	any pet listens (PetService).
+	(The R pet command was removed 2026-12-06: pets now attack whatever you're locked
+	onto, see LockOnController. R is the heavy attack now.)
 
 	Name tags: every Model tagged Tags.Pet (CollectionService) gets a BillboardGui, a GUI
 	that floats over a part in the 3D world and always faces the camera. It reads the
@@ -20,19 +16,11 @@
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
-local Net = require(Shared:WaitForChild("Net"))
 local Tags = require(Shared:WaitForChild("Tags"))
 
-local HudController = require(script.Parent:WaitForChild("HudController"))
-local LockOnController = require(script.Parent:WaitForChild("LockOnController"))
-
--- Key bindings and look (not gameplay values).
-local KEY_COMMAND = Enum.KeyCode.R
-local PAD_COMMAND = Enum.KeyCode.ButtonX
-local NOT_LOCKED_MESSAGE = "You must be locked on an enemy to target them!"
+-- Look (not gameplay values).
 local TAG_SIZE = UDim2.fromOffset(110, 34)
 local TAG_OFFSET = Vector3.new(0, 2.6, 0) -- studs above the pet's centre
 local TAG_MAX_DISTANCE = 80 -- studs: tags further than this are hidden
@@ -45,15 +33,6 @@ local PetController = {}
 
 local player = Players.LocalPlayer
 local tags: { [Instance]: BillboardGui } = {}
-
-function PetController.command()
-	local target = LockOnController.getTarget()
-	if not target then
-		HudController.showMessage(NOT_LOCKED_MESSAGE)
-		return
-	end
-	Net.RequestPetCommand:FireServer(target)
-end
 
 ---------------------------------------------------------------------------------------
 -- Name tags
@@ -142,15 +121,6 @@ local function removeTag(model: Instance)
 end
 
 function PetController.init()
-	UserInputService.InputBegan:Connect(function(input, gameProcessed)
-		if gameProcessed then
-			return -- typing in chat, clicking UI
-		end
-		if input.KeyCode == KEY_COMMAND or input.KeyCode == PAD_COMMAND then
-			PetController.command()
-		end
-	end)
-
 	-- Tags for pets that exist now and every pet that appears later.
 	CollectionService:GetInstanceAddedSignal(Tags.Pet):Connect(function(model)
 		task.spawn(addTag, model) -- addTag may wait for the Root part

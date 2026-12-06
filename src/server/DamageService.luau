@@ -112,6 +112,25 @@ local function stagger(model: Model, state: StaggerState, t: number)
 	end)
 end
 
+-- Adds `amount` to the enemy's stagger bar (an enemy without StaggerMax can't be staggered,
+-- and the bar ignores hits while immune). Returns true if this filled it and knocked the
+-- enemy down. The caller checks the enemy isn't already down.
+local function buildStagger(model: Model, amount: number, t: number): boolean
+	local max = numberAttribute(model, "StaggerMax")
+	if max <= 0 then
+		return false
+	end
+	local state = stateFor(model)
+	local value, broke = StaggerRules.add(numberAttribute(model, "Stagger"), amount, max, t, state.immuneUntil)
+	state.lastHitAt = t
+	if broke then
+		stagger(model, state, t)
+	else
+		model:SetAttribute("Stagger", value)
+	end
+	return broke
+end
+
 -- Hurts an enemy. `amount` is the attacker's damage (already including its own buffs).
 -- Returns the damage that reached its health, and true if this hit killed it.
 function DamageService.hitEnemy(model: Model, amount: number, source: Source, options: HitOptions?): (number, boolean)
@@ -160,22 +179,15 @@ function DamageService.hitEnemy(model: Model, amount: number, source: Source, op
 	local killed = before > 0 and humanoid.Health <= 0
 
 	-- Stagger build-up (not while already down: that's what ImmunityAfter is for too).
+	-- A crit builds more stagger too (boosted), and so do perfect-dodge M1s and heavy hits
+	-- (staggerMultiplier). Fixed 2026-12-06: the multiplier had been commented out by
+	-- mistake, so the perfect-dodge "x2 stagger" never applied.
 	local staggeredNow = false
-	local max = numberAttribute(model, "StaggerMax")
-	if staggerOn and not killed and not wasStaggered and max > 0 then
-		local state = stateFor(model)
+	if staggerOn and not killed and not wasStaggered then
 		local perDamage = if source == "Player"
 			then ExperimentConfig.Stagger.FromPlayer
 			else ExperimentConfig.Stagger.FromPet
-		local build = boosted * perDamage -- a crit builds more stagger too * (opts.staggerMultiplier or 1)
-		local value, broke = StaggerRules.add(numberAttribute(model, "Stagger"), build, max, t, state.immuneUntil)
-		state.lastHitAt = t
-		if broke then
-			staggeredNow = true
-			stagger(model, state, t)
-		else
-			model:SetAttribute("Stagger", value)
-		end
+		staggeredNow = buildStagger(model, boosted * perDamage * (opts.staggerMultiplier or 1), t)
 	end
 
 	-- Flinch, unless it's kneeling (a flinch would cancel the kneel animation).
@@ -205,6 +217,27 @@ function DamageService.hitEnemy(model: Model, amount: number, source: Source, op
 		Net.HitConfirm:FireClient(attacker, model, kind)
 	end
 	return damage, killed
+end
+
+-- EXPERIMENTAL parry (ExperimentConfig.Block): fills a living enemy's stagger bar with no
+-- damage. `attacker` gets the hit-stop + shake (the big "Stagger" one if it broke).
+-- Returns true if the enemy was knocked down.
+function DamageService.addStagger(model: Model, amount: number, attacker: Player?): boolean
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	if not ExperimentConfig.Stagger.Enabled or not (amount > 0) then
+		return false
+	end
+	if not humanoid or humanoid.Health <= 0 or not CollectionService:HasTag(model, Tags.Enemy) then
+		return false
+	end
+	if DamageService.isStaggered(model) then
+		return false -- already kneeling
+	end
+	local broke = buildStagger(model, amount, now())
+	if attacker then
+		Net.HitConfirm:FireClient(attacker, model, if broke then "Stagger" else "Heavy")
+	end
+	return broke
 end
 
 -- Drains stagger bars that haven't been hit for a while.

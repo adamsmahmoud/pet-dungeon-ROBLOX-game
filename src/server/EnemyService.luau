@@ -39,6 +39,7 @@
 ]]
 
 local CollectionService = game:GetService("CollectionService")
+local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -78,9 +79,13 @@ local RED_PATH_TRANSPARENCY = 0.15 -- playtest: 0.35 was hard to see on the dark
 local RED_PATH_THICKNESS = 0.3
 local GROUND_RAY_LENGTH = 80 -- studs down from the boss to find the floor
 local ENRAGE_LIGHT_COLOR = Color3.fromRGB(255, 60, 40)
+-- Collision group the boss is in while charging: it doesn't collide with players, so it
+-- runs the WHOLE red strip instead of stopping at (or shoving) whoever it just hit.
+local CHARGING_GROUP = "DC_BossCharging"
 local ENRAGE_LIGHT_RANGE = 24
 local ENRAGE_MESSAGE = "%s is enraged! It calls for help!"
 local TELEGRAPH_NAME = "Telegraph" -- the wind-up glow's Highlight
+local ENEMY_STRIKE_ANIM = "Enemy_Strike" -- every enemy's normal attack (hand-keyed, Studio-only)
 -- EXPERIMENTAL elites: a coloured light in the chest marks the variant (cosmetic).
 local ELITE_COLORS: { [string]: Color3 } = {
 	Shielded = Color3.fromRGB(90, 170, 255),
@@ -236,9 +241,11 @@ local function petsWithin(position: Vector3, radius: number): { Model }
 	return found
 end
 
--- Deals damage to a target. Returns true if it landed. Player hits respect dash i-frames,
--- except the boss's red paths (`dodgeable` = false; design decision: walk out of the red).
-local function hurt(target: Target, amount: number, dodgeable: boolean?): boolean
+-- Deals damage to a target. Returns true if it landed. Player hits respect dash i-frames
+-- and (EXPERIMENTAL) blocking, except the boss's red paths (`dodgeable` = false; design
+-- decision: walk out of the red). `origin` = where the hit comes from, so a block only
+-- works facing it; `attacker` = the enemy a parry staggers (nil for a blast).
+local function hurt(target: Target, amount: number, dodgeable: boolean?, origin: Vector3?, attacker: Model?): boolean
 	local humanoid = target.humanoid
 	if humanoid then
 		local player = target.player
@@ -251,7 +258,14 @@ local function hurt(target: Target, amount: number, dodgeable: boolean?): boolea
 		if humanoid.Health <= 0 then
 			return false
 		end
-		humanoid:TakeDamage(amount)
+		local damage = amount
+		if dodgeable ~= false and player and origin then
+			damage = PlayerCombatService.defend(player, amount, origin, attacker)
+			if damage <= 0 then
+				return false -- parried
+			end
+		end
+		humanoid:TakeDamage(damage)
 		return true
 	end
 	PetService.damage(target.model, amount)
@@ -289,6 +303,40 @@ local function telegraph(enemy: Enemy, kind: "Attack" | "Dash" | "Shout" | "Blas
 	end)
 end
 
+-- EXPERIMENTAL (ExperimentConfig.ParryFlash): a normal attack's tell. A faint glow for
+-- the wind-up, then a bright FLASH `Lead` seconds before the hit (your parry cue), and
+-- the Enemy_Strike clip timed so its smash lands with the damage.
+local function attackTell(enemy: Enemy, windup: number)
+	local settings = ExperimentConfig.ParryFlash
+	if not settings.Enabled then
+		telegraph(enemy, "Attack", windup)
+	else
+		local token = enemy.token
+		playCosmetic("enemyAttackTell", function()
+			local color = TELEGRAPH_COLORS.Attack
+			local glow = Instance.new("Highlight")
+			glow.Name = TELEGRAPH_NAME
+			glow.FillColor = color
+			glow.OutlineColor = color
+			glow.FillTransparency = settings.DimTransparency
+			glow.OutlineTransparency = settings.DimTransparency
+			glow.Parent = enemy.model
+			task.delay(math.max(windup - settings.Lead, 0), function()
+				-- Not if it was staggered meanwhile (that removes the glow and bumps the token).
+				if glow.Parent and enemy.token == token then
+					glow.FillTransparency = 0
+					glow.OutlineTransparency = 0
+					task.wait(settings.Duration)
+				end
+				glow:Destroy()
+			end)
+		end)
+	end
+	playCosmetic("enemyStrikeAnim", function()
+		Animations.play(enemy.model, ENEMY_STRIKE_ANIM, { hitTime = windup })
+	end)
+end
+
 local function hitEffect(enemy: Enemy, target: Target, sound: string)
 	-- Sparks between the two, like a player's punch.
 	local toward = flat(target.root.Position - enemy.root.Position)
@@ -303,10 +351,11 @@ end
 local function startAttack(enemy: Enemy, target: Target, t: number)
 	local def = enemy.def
 	enemy.busyUntil = t + def.AttackWindup
+	enemy.model:SetAttribute("BusyUntil", enemy.busyUntil) -- EXPERIMENTAL enemy parry reads it
 	enemy.attackReadyAt = t + def.AttackWindup + def.AttackCooldown
 	stop(enemy)
 	face(enemy, target.root.Position)
-	telegraph(enemy, "Attack", def.AttackWindup)
+	attackTell(enemy, def.AttackWindup)
 
 	local token = enemy.token
 	task.delay(def.AttackWindup, function()
@@ -317,10 +366,14 @@ local function startAttack(enemy: Enemy, target: Target, t: number)
 		if def.Kind == "Ranged" then
 			-- The bolt always flies (so you see the shot you dodged); damage only in reach.
 			Net.EnemyShot:FireAllClients(enemy.root.Position, target.root.Position)
-			if distance <= def.AttackRange * EnemyConfig.RangedReachFactor and hurt(target, def.Damage) then
+			local inReach = distance <= def.AttackRange * EnemyConfig.RangedReachFactor
+			if inReach and hurt(target, def.Damage, nil, enemy.root.Position, enemy.model) then
 				Net.HitEffect:FireAllClients(target.root.Position, RANGED_HIT_SOUND)
 			end
-		elseif distance <= def.AttackRange + EnemyConfig.MeleeReachSlack and hurt(target, def.Damage) then
+		elseif
+			distance <= def.AttackRange + EnemyConfig.MeleeReachSlack
+			and hurt(target, def.Damage, nil, enemy.root.Position, enemy.model)
+		then
 			hitEffect(enemy, target, EnemyConfig.HitSound)
 		end
 	end)
@@ -332,6 +385,7 @@ local function startDash(enemy: Enemy, target: Target, t: number)
 		return
 	end
 	enemy.busyUntil = t + dash.Windup + dash.Duration
+	enemy.model:SetAttribute("BusyUntil", enemy.busyUntil) -- EXPERIMENTAL enemy parry reads it
 	enemy.dashReadyAt = t + dash.Windup + dash.Duration + dash.Cooldown
 	stop(enemy)
 	face(enemy, target.root.Position)
@@ -349,11 +403,14 @@ local function startDash(enemy: Enemy, target: Target, t: number)
 			return
 		end
 		face(enemy, target.root.Position)
+		-- Stops early only for a PLAYER right ahead (that's who it's dashing at). Other
+		-- enemies don't count: found in playtest (2026-12-06), a Brute's 21-stud dash ended
+		-- after 4.7 studs because its allies stood next to it.
 		Motion.push(
 			enemy.root,
 			direction.Unit * dash.Speed,
 			dash.Duration,
-			{ exclude = enemy.model, distance = EnemyConfig.DashStopDistance }
+			{ exclude = folder :: Instance, distance = EnemyConfig.DashStopDistance }
 		)
 		-- The same forward-dash clip players use, stretched to the dash's length, so a dash
 		-- reads as a dash and not a teleport.
@@ -365,7 +422,8 @@ local function startDash(enemy: Enemy, target: Target, t: number)
 				return
 			end
 			local distance = flatDistance(target.root.Position, enemy.root.Position)
-			if distance <= enemy.def.AttackRange + EnemyConfig.MeleeReachSlack and hurt(target, dash.Damage) then
+			local inReach = distance <= enemy.def.AttackRange + EnemyConfig.MeleeReachSlack
+			if inReach and hurt(target, dash.Damage, nil, enemy.root.Position, enemy.model) then
 				hitEffect(enemy, target, EnemyConfig.HitSound)
 			end
 		end)
@@ -378,6 +436,7 @@ local function startShout(enemy: Enemy, t: number)
 		return
 	end
 	enemy.busyUntil = t + shout.Windup
+	enemy.model:SetAttribute("BusyUntil", enemy.busyUntil) -- EXPERIMENTAL enemy parry reads it
 	enemy.shoutReadyAt = t + shout.Windup + shout.Cooldown
 	stop(enemy)
 	telegraph(enemy, "Shout", shout.Windup)
@@ -490,6 +549,7 @@ end
 local function startSlam(enemy: Enemy, boss: BossSpec, t: number)
 	local slam = boss.Slam
 	enemy.busyUntil = t + slam.Windup
+	enemy.model:SetAttribute("BusyUntil", enemy.busyUntil) -- EXPERIMENTAL enemy parry reads it
 	enemy.slamReadyAt = t + slam.Windup + slam.Cooldown
 	stop(enemy)
 	local center = enemy.root.Position
@@ -520,6 +580,7 @@ local function startCharge(enemy: Enemy, boss: BossSpec, target: Target, t: numb
 	direction = direction.Unit
 	local runTime = charge.Length / charge.Speed
 	enemy.busyUntil = t + charge.Windup + runTime
+	enemy.model:SetAttribute("BusyUntil", enemy.busyUntil) -- EXPERIMENTAL enemy parry reads it
 	enemy.chargeReadyAt = t + charge.Windup + runTime + charge.Cooldown
 	stop(enemy)
 	face(enemy, target.root.Position)
@@ -550,13 +611,24 @@ local function startCharge(enemy: Enemy, boss: BossSpec, target: Target, t: numb
 				hitEffect(enemy, victim, EnemyConfig.HitSound)
 			end
 		end
-		-- Then it really runs down the strip (stops early at a wall or a character).
-		Motion.push(
-			enemy.root,
-			direction * charge.Speed,
-			runTime,
-			{ exclude = enemy.model, distance = EnemyConfig.DashStopDistance }
-		)
+		-- Then it really runs the WHOLE strip: the hit was already decided above, so it
+		-- passes through players (collision group) and nothing stops it but a wall. Found
+		-- in playtest (2026-12-06): it used to stop at the first character in its path.
+		local parts: { BasePart } = {}
+		for _, part in enemy.model:GetDescendants() do
+			if part:IsA("BasePart") and part.CollisionGroup == "Default" then
+				part.CollisionGroup = CHARGING_GROUP
+				table.insert(parts, part)
+			end
+		end
+		Motion.push(enemy.root, direction * charge.Speed, runTime)
+		task.delay(runTime, function()
+			for _, part in parts do
+				if part.Parent then
+					part.CollisionGroup = "Default"
+				end
+			end
+		end)
 		playCosmetic("bossChargeAnim", function()
 			Animations.play(enemy.model, AnimationConfig.Dash.Front, { duration = runTime })
 		end)
@@ -566,6 +638,7 @@ end
 local function startSummon(enemy: Enemy, boss: BossSpec, t: number)
 	local summon = boss.Summon
 	enemy.busyUntil = t + summon.Windup
+	enemy.model:SetAttribute("BusyUntil", enemy.busyUntil) -- EXPERIMENTAL enemy parry reads it
 	enemy.summonReadyAt = t + summon.Windup + summon.Cooldown
 	stop(enemy)
 	telegraph(enemy, "Shout", summon.Windup)
@@ -743,6 +816,7 @@ local function update()
 				end
 			end
 			enemy.busyUntil = math.max(enemy.busyUntil, staggeredUntil)
+			enemy.model:SetAttribute("BusyUntil", enemy.busyUntil) -- EXPERIMENTAL enemy parry reads it
 		elseif enemy.staggered then
 			enemy.staggered = false
 		end
@@ -826,7 +900,7 @@ local function volatileBlast(enemy: Enemy)
 		end
 		local position = if enemy.root.Parent then enemy.root.Position else fallback
 		for _, target in targetsWithin(position, settings.Radius) do
-			hurt(target, settings.Damage)
+			hurt(target, settings.Damage, nil, position) -- blockable facing it, never parried
 		end
 		Net.AreaRing:FireAllClients(position, settings.Radius, "Blast")
 		Net.HitEffect:FireAllClients(position, EnemyConfig.HitSound)
@@ -874,6 +948,7 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 	local name = if elite then `{elite} {def.DisplayName}` else def.DisplayName
 	model.Name = name
 	humanoid.DisplayName = name -- shown over its head with its health bar
+	model:SetAttribute("EnemyType", id) -- EXPERIMENTAL enemy parry looks up its chance by type
 	local maxHealth = EnemyRules.scaledHealth(def.MaxHealth, partySize, EnemyConfig.HealthPerExtraPlayer)
 	if elite then
 		maxHealth = math.floor(maxHealth * eliteSettings.HealthMultiplier)
@@ -1054,6 +1129,11 @@ function EnemyService.init()
 	f.Name = ENEMIES_FOLDER_NAME
 	f.Parent = Workspace
 	folder = f
+	-- A charging boss passes through players (but still hits walls and the floor).
+	if not PhysicsService:IsCollisionGroupRegistered(CHARGING_GROUP) then
+		PhysicsService:RegisterCollisionGroup(CHARGING_GROUP)
+	end
+	PhysicsService:CollisionGroupSetCollidable(CHARGING_GROUP, PlayerCombatService.COLLISION_GROUP, false)
 	RunService.Heartbeat:Connect(update)
 end
 

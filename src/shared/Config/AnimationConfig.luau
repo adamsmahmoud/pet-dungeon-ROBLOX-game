@@ -40,6 +40,9 @@ local AnimationConfig = {
 		-- warn and skip it until it's uploaded and its id added to Published above.
 		Stagger = { "Stagger_Kneel" },
 	} :: { [string]: { string } },
+	-- EXPERIMENTAL block / heavy clips (Block_Guard, Heavy_Charge, Heavy_Swing) and the
+	-- enemies' attack clip (Enemy_Strike): hand-keyed, generated 2026-12-06, Studio-only
+	-- like Stagger_Kneel (no published ids yet).
 
 	-- Dash animation per direction (shared/Core/DashDirection picks the direction).
 	Dash = {

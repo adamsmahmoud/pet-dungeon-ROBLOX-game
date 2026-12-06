@@ -71,6 +71,56 @@ test("walkSpeed: attacking beats sprinting, sprinting beats walking", function()
 	eq(ActionRules.walkSpeed(1.3, 1.2, 6, false, 16, 26), 16, "attack over, walking")
 end)
 
+test("facingCos: ahead 1, beside 0, behind -1", function()
+	near(ActionRules.facingCos(0, -1, 0, -5), 1, "ahead")
+	near(ActionRules.facingCos(0, -1, 3, 0), 0, "beside")
+	near(ActionRules.facingCos(0, -1, 0, 2), -1, "behind")
+end)
+
+test("facingCos: an attack from your own spot counts as ahead", function()
+	eq(ActionRules.facingCos(0, -1, 0, 0), 1, "same spot")
+end)
+
+-- Block covers 75 degrees either side; parry window 0.2 s; block pressed at t = 10.
+local MIN_COS = math.cos(math.rad(75))
+
+test("guard: not blocking = None", function()
+	eq(ActionRules.guard(false, 10, 10.05, 0.2, 1, MIN_COS), "None", "not blocking")
+end)
+
+test("guard: hit inside the parry window = Parry", function()
+	eq(ActionRules.guard(true, 10, 10.05, 0.2, 1, MIN_COS), "Parry", "early")
+	eq(ActionRules.guard(true, 10, 10.2, 0.2, 1, MIN_COS), "Parry", "exactly at the window's end")
+end)
+
+test("guard: hit after the parry window = Block", function()
+	eq(ActionRules.guard(true, 10, 10.21, 0.2, 1, MIN_COS), "Block", "late")
+end)
+
+test("guard: hits from behind or far round the side ignore the block", function()
+	eq(ActionRules.guard(true, 10, 11, 0.2, -1, MIN_COS), "None", "behind")
+	eq(ActionRules.guard(true, 10, 11, 0.2, 0, MIN_COS), "None", "90 degrees off")
+	eq(ActionRules.guard(true, 10, 11, 0.2, math.cos(math.rad(70)), MIN_COS), "Block", "70 degrees off")
+end)
+
+test("guard: NaN facing never blocks", function()
+	eq(ActionRules.guard(true, 10, 10, 0.2, 0 / 0, MIN_COS), "None", "NaN")
+end)
+
+test("heavyCharge: grows with hold time and stops at 1", function()
+	near(ActionRules.heavyCharge(5, 5, 1), 0, "tap")
+	near(ActionRules.heavyCharge(5, 5.5, 1), 0.5, "half")
+	near(ActionRules.heavyCharge(5, 9, 1), 1, "held long")
+	near(ActionRules.heavyCharge(5, 4, 1), 0, "clock went backwards")
+end)
+
+test("heavyDamage: min at a tap, max at full charge", function()
+	near(ActionRules.heavyDamage(12, 32, 0), 12, "tap")
+	near(ActionRules.heavyDamage(12, 32, 0.5), 22, "half")
+	near(ActionRules.heavyDamage(12, 32, 1), 32, "full")
+	near(ActionRules.heavyDamage(12, 32, 0 / 0), 12, "NaN = tap")
+end)
+
 print(`{passed} passed, {failed} failed`)
 if failed > 0 then
 	error(`{failed} test(s) failed`)

@@ -4,9 +4,13 @@
 
 	Controls
 	  PC:      Left click = attack | Q = dash | hold Left Shift = sprint
-	  Mobile:  ATTACK, DASH and SPRINT buttons (drawn by TouchControlsController; sprint is
-	           a toggle there, since holding a button while steering is awkward)
+	           hold F = block (tap just before a hit = parry) | hold R, let go = heavy attack
+	  Mobile:  ATTACK, DASH, SPRINT, BLOCK and HEAVY buttons (drawn by
+	           TouchControlsController; sprint is a toggle there, since holding a button
+	           while steering is awkward; BLOCK and HEAVY are held)
 	  Gamepad: R2 = attack | B = dash | press L3 (left stick) = sprint toggle
+	           hold L2 = block | hold Y, let go = heavy attack
+	Block and heavy are EXPERIMENTAL (ExperimentConfig.Block / HeavyAttack, not final).
 
 	While locked on (LockOnController), a dash curves around the target so "left" stays
 	exactly left of you the whole way (DashDirection.aroundTarget explains why).
@@ -42,6 +46,7 @@ local Config = Shared:WaitForChild("Config")
 local AnimationConfig = require(Config:WaitForChild("AnimationConfig"))
 local AttackConfig = require(Config:WaitForChild("AttackConfig"))
 local CharacterConfig = require(Config:WaitForChild("CharacterConfig"))
+local ExperimentConfig = require(Config:WaitForChild("ExperimentConfig"))
 
 local LockOnController = require(script.Parent:WaitForChild("LockOnController"))
 
@@ -51,6 +56,14 @@ local KEY_SPRINT = Enum.KeyCode.LeftShift
 local PAD_ATTACK = Enum.KeyCode.ButtonR2
 local PAD_DASH = Enum.KeyCode.ButtonB
 local PAD_SPRINT = Enum.KeyCode.ButtonL3
+local KEY_BLOCK = Enum.KeyCode.F
+local PAD_BLOCK = Enum.KeyCode.ButtonL2
+local KEY_HEAVY = Enum.KeyCode.R -- was E; R freed up when the pet command was removed
+local PAD_HEAVY = Enum.KeyCode.ButtonY
+-- Hold-pose clips (EXPERIMENTAL, hand-keyed in Shared.Anims).
+local ANIM_BLOCK = "Block_Guard"
+local ANIM_CHARGE = "Heavy_Charge"
+local ANIM_SWING = "Heavy_Swing"
 
 local ActionController = {}
 
@@ -68,6 +81,12 @@ type LocalState = {
 	dashReadyAt: number,
 	actionToken: number, -- bumped to cancel a scheduled lunge
 	bufferedM1At: number?, -- a click slightly too early, waiting to fire
+	-- EXPERIMENTAL block / heavy
+	blocking: boolean,
+	blockReadyAt: number,
+	charging: boolean,
+	chargeStartedAt: number,
+	heavyReadyAt: number,
 }
 
 local state: LocalState = {
@@ -81,6 +100,11 @@ local state: LocalState = {
 	dashReadyAt = 0,
 	actionToken = 0,
 	bufferedM1At = nil,
+	blocking = false,
+	blockReadyAt = 0,
+	charging = false,
+	chargeStartedAt = 0,
+	heavyReadyAt = 0,
 }
 
 -- Sprint lives outside LocalState: it belongs to the player, not one life, so holding
@@ -124,7 +148,10 @@ end
 
 -- Small step forward that ENDS a little before the server checks the hitbox (lesson from
 -- combat-game: otherwise the server sees you mid-step and the hit misses).
-local function scheduleLunge(spec: AttackConfig.AttackSpec)
+-- Any table with these fields: an M1's AttackSpec, or ExperimentConfig.HeavyAttack.
+type LungeSpec = { Startup: number, LungeSpeed: number, LungeDuration: number }
+
+local function scheduleLunge(spec: LungeSpec)
 	local token = state.actionToken
 	local delay = ActionRules.lungeDelay(spec.Startup, spec.LungeDuration, CharacterConfig.Lunge.ClientLead)
 	task.delay(delay, function()
@@ -133,7 +160,7 @@ local function scheduleLunge(spec: AttackConfig.AttackSpec)
 			return
 		end
 		Motion.push(root, root.CFrame.LookVector * spec.LungeSpeed, spec.LungeDuration, {
-			exclude = character,
+			exclude = character :: Instance,
 			distance = CharacterConfig.Lunge.StopDistance,
 		})
 	end)
@@ -141,6 +168,9 @@ end
 
 local function tryM1(): boolean
 	local t = now()
+	if state.blocking or state.charging then
+		return false
+	end
 	if not canAct(t) or t < state.comboCooldownUntil then
 		return false
 	end
@@ -168,10 +198,113 @@ local function tryM1(): boolean
 end
 
 local function pressM1()
+	if state.blocking or state.charging then
+		return -- not buffered either: letting go of block shouldn't throw a punch
+	end
 	if not tryM1() then
 		-- Too early? Queue it so a slightly early click still lands on time.
 		state.bufferedM1At = now()
 	end
+end
+
+---------------------------------------------------------------------------------------
+-- EXPERIMENTAL block / parry and heavy attack (ExperimentConfig, not final)
+-- Predicted like the M1: the pose plays at once; the server decides what a block or a
+-- swing actually does, and times the heavy's charge with its own clock.
+---------------------------------------------------------------------------------------
+
+local function startBlock()
+	local t = now()
+	local character = state.character
+	if not ExperimentConfig.Block.Enabled or state.blocking or state.charging then
+		return
+	end
+	if not character or not alive() or t < state.blockReadyAt then
+		return
+	end
+	-- Interrupts a punch or heavy swing in progress (same rule as the server).
+	state.blocking = true
+	state.comboIndex = 0
+	state.bufferedM1At = nil
+	state.actionToken += 1
+	state.busyUntil = 0
+	playCosmetic("blockAnim", function()
+		Animations.stopActions(character)
+		Animations.play(character, ANIM_BLOCK)
+	end)
+	Net.RequestBlock:FireServer(true)
+end
+
+local function stopBlock()
+	if not state.blocking then
+		return
+	end
+	state.blocking = false
+	state.blockReadyAt = now() + ExperimentConfig.Block.ReblockDelay
+	local character = state.character
+	if character then
+		playCosmetic("blockAnimStop", function()
+			Animations.stop(character, ANIM_BLOCK)
+		end)
+	end
+	Net.RequestBlock:FireServer(false)
+end
+
+local function startCharge()
+	local t = now()
+	local character = state.character
+	if not ExperimentConfig.HeavyAttack.Enabled or state.blocking or state.charging then
+		return
+	end
+	if not character or not canAct(t) or t < state.comboCooldownUntil then
+		return
+	end
+	-- The later of our own prediction and the server's published cooldown.
+	if t < math.max(state.heavyReadyAt, numberAttribute("HeavyReadyAt")) then
+		return
+	end
+	state.charging = true
+	state.chargeStartedAt = t
+	state.comboIndex = 0
+	state.bufferedM1At = nil
+	state.actionToken += 1
+	playCosmetic("chargeAnim", function()
+		Animations.stopActions(character)
+		Animations.play(character, ANIM_CHARGE)
+	end)
+	Net.RequestHeavy:FireServer(true)
+end
+
+local function releaseCharge()
+	if not state.charging then
+		return
+	end
+	local settings = ExperimentConfig.HeavyAttack
+	local t = now()
+	state.charging = false
+	state.busyUntil = t + settings.Recovery
+	state.heavyReadyAt = t + settings.Cooldown
+	state.actionToken += 1
+	local character = state.character
+	if character then
+		playCosmetic("swingAnim", function()
+			Animations.stop(character, ANIM_CHARGE)
+			-- Re-timed so the swing's "Hit" pose lands when the server deals the damage.
+			Animations.play(character, ANIM_SWING, { hitTime = settings.Startup })
+		end)
+	end
+	scheduleLunge(settings)
+	Net.RequestHeavy:FireServer(false)
+end
+
+-- A dash drops a block or a charging heavy (the server does the same on its side).
+local function dropGuardAndCharge()
+	if state.blocking then
+		state.blocking = false
+		state.blockReadyAt = now() + ExperimentConfig.Block.ReblockDelay
+		Net.RequestBlock:FireServer(false)
+	end
+	state.charging = false
 end
 
 ---------------------------------------------------------------------------------------
@@ -219,6 +352,7 @@ local function tryDash()
 	end
 	direction = direction.Unit
 
+	dropGuardAndCharge()
 	state.dashReadyAt = t + CharacterConfig.Dash.Cooldown
 	state.busyUntil = t + CharacterConfig.Dash.Duration
 	state.comboIndex = 0
@@ -267,7 +401,7 @@ local function tryDash()
 	-- Motion stops dead at the end (snappy, not floaty), stops short of anyone in front
 	-- (no ramming into enemies), and turns off Climbing meanwhile (lessons from combat-game).
 	Motion.push(root, direction * CharacterConfig.Dash.Speed, CharacterConfig.Dash.Duration, {
-		exclude = character,
+		exclude = character :: Instance,
 		distance = CharacterConfig.Dash.StopDistance,
 	}, steer)
 	Net.RequestDash:FireServer()
@@ -304,6 +438,20 @@ local function onRejected(kind: unknown)
 	end
 	-- "Dash": the movement already happened; the server's DashReadyAt attribute keeps
 	-- the cooldown honest, so there's nothing to undo.
+	if kind == "Block" or kind == "Heavy" then
+		-- The server never started it: drop the pose so we don't look stuck in it.
+		if kind == "Block" then
+			state.blocking = false
+		else
+			state.charging = false
+		end
+		local character = state.character
+		if character then
+			playCosmetic("rejectStop", function()
+				Animations.stop(character, if kind == "Block" then ANIM_BLOCK else ANIM_CHARGE)
+			end)
+		end
+	end
 end
 
 local function onCharacterAdded(character: Model)
@@ -317,6 +465,12 @@ local function onCharacterAdded(character: Model)
 	state.dashReadyAt = 0
 	state.actionToken += 1
 	state.bufferedM1At = nil
+	-- A new life starts with nothing held. (The server forgot the old life's block and
+	-- charge when it died, so there's nothing to tell it.)
+	state.blocking = false
+	state.blockReadyAt = 0
+	state.charging = false
+	state.heavyReadyAt = 0
 
 	local humanoid = character:WaitForChild("Humanoid", 10)
 	local root = character:WaitForChild("HumanoidRootPart", 10)
@@ -348,6 +502,10 @@ local function onInputBegan(input: InputObject, gameProcessed: boolean)
 		setSprint(true)
 	elseif input.KeyCode == PAD_SPRINT then
 		setSprint(not sprinting)
+	elseif input.KeyCode == KEY_BLOCK or input.KeyCode == PAD_BLOCK then
+		startBlock()
+	elseif input.KeyCode == KEY_HEAVY or input.KeyCode == PAD_HEAVY then
+		startCharge()
 	end
 end
 
@@ -355,6 +513,10 @@ local function onInputEnded(input: InputObject)
 	-- Not filtered by gameProcessed: a release must always count, or sprint could stick.
 	if input.KeyCode == KEY_SPRINT then
 		setSprint(false)
+	elseif input.KeyCode == KEY_BLOCK or input.KeyCode == PAD_BLOCK then
+		stopBlock()
+	elseif input.KeyCode == KEY_HEAVY or input.KeyCode == PAD_HEAVY then
+		releaseCharge()
 	end
 end
 
@@ -367,9 +529,28 @@ end
 function ActionController.isSprinting(): boolean
 	return sprinting
 end
+-- Held buttons (EXPERIMENTAL): true = pressed, false = let go.
+function ActionController.setBlock(held: boolean)
+	if held then
+		startBlock()
+	else
+		stopBlock()
+	end
+end
+function ActionController.setHeavy(held: boolean)
+	if held then
+		startCharge()
+	else
+		releaseCharge()
+	end
+end
 
 -- Fires a buffered click on the first frame it's allowed.
 local function onRenderStep()
+	-- Held the heavy too long: swing (the server does the same at the same moment).
+	if state.charging and now() - state.chargeStartedAt >= ExperimentConfig.HeavyAttack.MaxHold then
+		releaseCharge()
+	end
 	local buffered = state.bufferedM1At
 	if buffered then
 		-- Expired, or fired successfully: either way the buffer is used up.
@@ -393,6 +574,17 @@ function ActionController.init()
 	-- here before it ever reached the server).
 	Net.PerfectDodge.OnClientEvent:Connect(function()
 		state.dashReadyAt = 0
+	end)
+	-- EXPERIMENTAL enemy parry: the server stunned us. Match it here, or our predicted
+	-- punches would play during the stun and then get rejected one by one.
+	Net.GotParried.OnClientEvent:Connect(function(stunSeconds: unknown)
+		if typeof(stunSeconds) ~= "number" or not (stunSeconds >= 0 and stunSeconds <= 5) then
+			return
+		end
+		state.busyUntil = now() + stunSeconds
+		state.comboIndex = 0
+		state.bufferedM1At = nil
+		state.actionToken += 1
 	end)
 end
 

@@ -1,7 +1,9 @@
 --!strict
 --[[
 	TouchControlsController (client, phones and tablets only): the on-screen ATTACK, DASH,
-	SPRINT and SIC 'EM (R pet command) buttons.
+	SPRINT buttons, plus the EXPERIMENTAL BLOCK and HEAVY buttons (ExperimentConfig.Block /
+	HeavyAttack), which you hold instead of tap. (The SIC 'EM pet button was removed
+	2026-12-06: pets now follow your lock-on, and tapping an enemy locks on.)
 
 	Why our own buttons instead of ContextActionService's built-in touch buttons: those
 	are positioned inside Roblox's small button frame next to the jump button, not on the
@@ -23,7 +25,6 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local ActionController = require(script.Parent:WaitForChild("ActionController"))
-local PetController = require(script.Parent:WaitForChild("PetController"))
 
 -- Small-screen rule, matching Roblox's own touch controls.
 local SMALL_SCREEN_SIDE = 500
@@ -37,7 +38,8 @@ type Layout = {
 	attack: Vector2,
 	dash: Vector2,
 	sprint: Vector2,
-	command: Vector2,
+	block: Vector2,
+	heavy: Vector2,
 }
 local SMALL_LAYOUT: Layout = {
 	size = 76, -- ATTACK (the button pressed most, so the biggest)
@@ -45,7 +47,8 @@ local SMALL_LAYOUT: Layout = {
 	attack = Vector2.new(105, 15),
 	dash = Vector2.new(30, 100),
 	sprint = Vector2.new(110, 105),
-	command = Vector2.new(190, 15), -- left of ATTACK
+	block = Vector2.new(190, 100), -- left of SPRINT
+	heavy = Vector2.new(30, 180), -- above DASH
 }
 local LARGE_LAYOUT: Layout = {
 	size = 120,
@@ -53,7 +56,8 @@ local LARGE_LAYOUT: Layout = {
 	attack = Vector2.new(185, 80),
 	dash = Vector2.new(60, 220),
 	sprint = Vector2.new(190, 215),
-	command = Vector2.new(320, 80), -- left of ATTACK
+	block = Vector2.new(320, 215), -- left of SPRINT
+	heavy = Vector2.new(60, 340), -- above DASH
 }
 
 local BUTTON_COLOR = Color3.fromRGB(25, 25, 35)
@@ -105,6 +109,26 @@ local function onPress(button: TextButton, action: () -> ())
 	end)
 end
 
+-- For HELD buttons: `action(true)` when the finger goes down, `action(false)` when THAT
+-- finger lifts, even if it slid off the button first (a GuiButton's own InputEnded only
+-- fires while the finger is still over it, which would leave you stuck blocking).
+local function onHold(button: TextButton, action: (held: boolean) -> ())
+	local holding: InputObject? = nil
+	button.InputBegan:Connect(function(input)
+		local kind = input.UserInputType
+		if holding == nil and (kind == Enum.UserInputType.Touch or kind == Enum.UserInputType.MouseButton1) then
+			holding = input
+			action(true)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input == holding then
+			holding = nil
+			action(false)
+		end
+	end)
+end
+
 function TouchControlsController.init()
 	if not UserInputService.TouchEnabled then
 		return -- PC and console: no on-screen buttons
@@ -121,11 +145,11 @@ function TouchControlsController.init()
 	local attack = makeButton(gui, "ATTACK", layout.size, layout.attack)
 	local dash = makeButton(gui, "DASH", layout.smallSize, layout.dash)
 	local sprint = makeButton(gui, "SPRINT", layout.smallSize, layout.sprint)
-	local command = makeButton(gui, "SIC 'EM", layout.smallSize, layout.command)
 
 	onPress(attack, ActionController.attack)
 	onPress(dash, ActionController.dash)
-	onPress(command, PetController.command)
+	onHold(makeButton(gui, "BLOCK", layout.smallSize, layout.block), ActionController.setBlock)
+	onHold(makeButton(gui, "HEAVY", layout.smallSize, layout.heavy), ActionController.setHeavy)
 	onPress(sprint, function()
 		ActionController.toggleSprint()
 		-- Sprint is a toggle on touch, so show whether it's on.

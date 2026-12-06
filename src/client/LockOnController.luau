@@ -16,9 +16,11 @@
 	The lock ends when the target dies or disappears, gets further than
 	LockOnConfig.BreakDistance, or you die.
 
-	Lock-on is local: the server doesn't know or care what you're looking at. When the R
-	command arrives, the client will send the target and the SERVER will check it (an
-	enemy, alive, within range) before pets act on it.
+	Your pets attack whatever you're locked onto (design decision 2026-12-06: this replaced
+	the R pet command, which the user found they never pressed). Every lock and unlock
+	is sent to the server (Net.RequestPetCommand), which checks the target (an enemy,
+	alive, within range) before any pet acts on it. Unlocked = pets go back to the enemy
+	closest to you.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -29,6 +31,7 @@ local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Net = require(Shared:WaitForChild("Net"))
 local Tags = require(Shared:WaitForChild("Tags"))
 local LockOnConfig = require(Shared:WaitForChild("Config"):WaitForChild("LockOnConfig"))
 
@@ -83,7 +86,9 @@ local function myHumanoid(): Humanoid?
 	return character and character:FindFirstChildOfClass("Humanoid")
 end
 
-function LockOnController.unlock()
+-- Drops the current target without telling the server (lock() switches straight to a
+-- new one, so one message is enough).
+local function clear()
 	target = nil
 	targetRoot = nil
 	if highlight then
@@ -93,13 +98,21 @@ function LockOnController.unlock()
 	CameraController.setLockTarget(nil)
 end
 
+function LockOnController.unlock()
+	local had = target ~= nil
+	clear()
+	if had then
+		Net.RequestPetCommand:FireServer(nil) -- pets: back to default targeting
+	end
+end
+
 local function lock(model: Model)
 	local _, root = enemyParts(model)
 	local mine = myRoot()
 	if not root or not mine or (root.Position - mine.Position).Magnitude > LockOnConfig.MaxDistance then
 		return
 	end
-	LockOnController.unlock() -- clears the old target's highlight first
+	clear() -- the old target's highlight goes first
 	target = model
 	targetRoot = root
 
@@ -116,9 +129,10 @@ local function lock(model: Model)
 	highlight = h
 
 	CameraController.setLockTarget(root)
+	Net.RequestPetCommand:FireServer(model) -- pets: attack this one
 end
 
--- The current target (the R pet command will use this), or nil.
+-- The current target, or nil.
 function LockOnController.getTarget(): Model?
 	return target
 end

@@ -17,9 +17,12 @@ local NetConfig = {
 		RequestSprint = { Burst = 10, PerSecond = 10 }, -- press + release = 2 per tap
 		RequestPetInventory = { Burst = 3, PerSecond = 1 }, -- sent on join and when the menu opens
 		RequestEquipPet = { Burst = 5, PerSecond = 3 }, -- menu clicks
-		RequestPetCommand = { Burst = 4, PerSecond = 3 }, -- R presses
+		RequestPetCommand = { Burst = 6, PerSecond = 4 }, -- every lock-on and unlock (T / taps)
 		RequestPetSkill = { Burst = 5, PerSecond = 4 }, -- keys 1-N (skills have 8 s cooldowns anyway)
 		RequestLeaveRun = { Burst = 3, PerSecond = 1 }, -- one button press per run
+		-- Only the PRESS is limited; a release always counts (like sprint). EXPERIMENTAL.
+		RequestBlock = { Burst = 6, PerSecond = 4 }, -- ReblockDelay allows ~2 blocks a second
+		RequestHeavy = { Burst = 3, PerSecond = 2 }, -- 3 s cooldown anyway
 	},
 }
 

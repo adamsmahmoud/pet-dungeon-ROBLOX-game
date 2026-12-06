@@ -5,6 +5,7 @@
 
 	  rollCrit      is this hit a critical hit, and by how much does it multiply damage?
 	  chainTargets  who a chaining attack (Sparkwing's Chain Spark) jumps to next
+	  enemyParries  does an enemy parry the player's punch? (ExperimentConfig.EnemyParry)
 
 	Server-only (server/Core) because crit odds are the kind of number an exploiter would
 	love to read or fake; nothing in here is downloaded by players.
@@ -61,6 +62,26 @@ function HitRules.chainTargets<T>(
 		last = best
 	end
 	return hit
+end
+
+-- Does an enemy parry the player's punch? Only when it's facing the player (`facingCos`
+-- = cos of the angle between where it looks and the direction to the player, see
+-- ActionRules.facingCos; at least `minCos`), not staggered or mid-attack (`busy`), off
+-- its parry cooldown (now >= readyAt), and the roll (0-1) comes in under `chance`.
+-- NaN anywhere = no parry.
+function HitRules.enemyParries(
+	chance: number,
+	roll: number,
+	facingCos: number,
+	minCos: number,
+	now: number,
+	readyAt: number,
+	busy: boolean
+): boolean
+	if busy or not (chance > 0) or not (now >= readyAt) or not (facingCos >= minCos) then
+		return false
+	end
+	return roll >= 0 and roll < chance
 end
 
 return HitRules

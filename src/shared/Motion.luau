@@ -30,14 +30,21 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 -- Big enough to beat a Humanoid walking against it; small enough to not fling anyone.
+-- This is the force for a normal character (~13 mass units); heavier bodies get more in
+-- proportion (see MASS_BASELINE). Found in playtest (2026-12-06): the 2.5x-scaled boss
+-- (mass 223) slowed from 90 to its walk speed mid-charge, covering 17 of its 45 studs,
+-- because its own Humanoid out-pushed a force sized for a normal character.
 local MAX_FORCE = 400000
+local MASS_BASELINE = 13
 -- Radius of the ball swept ahead to look for characters in the way.
 local PROBE_RADIUS = 1.2
 
 local Motion = {}
 
 export type StopNear = {
-	exclude: Model, -- the pushed character itself (never "in the way" of itself)
+	-- Never "in the way": the pushed character itself, or a whole folder of characters
+	-- (enemies pass the Enemies folder, so a dash isn't stopped by its own allies).
+	exclude: Instance,
 	distance: number, -- stop when a character is this close ahead
 }
 
@@ -109,7 +116,7 @@ function Motion.push(
 	constraint.PrimaryTangentAxis = Vector3.xAxis
 	constraint.SecondaryTangentAxis = Vector3.zAxis
 	constraint.PlaneVelocity = Vector2.new(horizontal.X, horizontal.Z)
-	constraint.MaxForce = MAX_FORCE
+	constraint.MaxForce = MAX_FORCE * math.max(root.AssemblyMass / MASS_BASELINE, 1)
 	constraint.Parent = root
 
 	-- Start moving NOW, by setting the velocity directly as well. Why: a character that

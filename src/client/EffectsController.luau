@@ -47,6 +47,10 @@ local ENEMY_BOLT_COLOR = Color3.fromRGB(200, 80, 255) -- Hex Caster bolts
 local RING_COLORS: { [string]: Color3 } = {
 	Shout = Color3.fromRGB(255, 220, 60),
 	Blast = Color3.fromRGB(255, 70, 30),
+	-- EXPERIMENTAL block / heavy (ExperimentConfig)
+	Parry = Color3.fromRGB(240, 250, 255),
+	Block = Color3.fromRGB(120, 170, 255),
+	Heavy = Color3.fromRGB(255, 150, 40),
 }
 local SHOUT_SECONDS = 0.35 -- how long the ring takes to grow to its radius
 local SHOUT_MAX_RADIUS = 100 -- anything bigger is a bad value: ignore it
@@ -80,6 +84,8 @@ local FLASH_COLOR = Color3.fromRGB(255, 240, 190)
 local FLASH_START_TRANSPARENCY = 0.55
 local FLASH_FADE = TweenInfo.new(0.35)
 local PERFECT_DODGE_TEXT = "PERFECT DODGE!"
+local PARRY_TEXT = "PARRY!"
+local GOT_PARRIED_TEXT = "PARRIED!"
 local BOLT_SIZE = 0.7
 local BOLT_SPEED = 120 -- studs/s; only the look: the server already dealt the damage
 local BOLT_MAX_DISTANCE = 200 -- anything longer is a bad value: ignore it
@@ -282,9 +288,9 @@ local function freezeAnimations(models: { Model }, seconds: number)
 	end
 end
 
--- EXPERIMENTAL perfect-dodge flash: a quick full-screen tint plus the message.
+-- EXPERIMENTAL perfect-dodge / parry flash: a quick full-screen tint plus the message.
 local flashFrame: Frame? = nil
-local function perfectDodgeFlash()
+local function rewardFlash(text: string)
 	local frame = flashFrame
 	if not frame then
 		local gui = Instance.new("ScreenGui")
@@ -305,7 +311,7 @@ local function perfectDodgeFlash()
 		frame.BackgroundTransparency = FLASH_START_TRANSPARENCY
 		TweenService:Create(frame, FLASH_FADE, { BackgroundTransparency = 1 }):Play()
 	end
-	HudController.showMessage(PERFECT_DODGE_TEXT)
+	HudController.showMessage(text)
 end
 
 -- Shakes the screen when YOUR health drops (EXPERIMENTAL).
@@ -428,8 +434,21 @@ function EffectsController.init()
 	end)
 	Net.PerfectDodge.OnClientEvent:Connect(function()
 		protect("perfectDodge", function()
-			perfectDodgeFlash()
+			rewardFlash(PERFECT_DODGE_TEXT)
 			shake(ExperimentConfig.ScreenShake.PerfectDodge)
+		end)
+	end)
+
+	Net.GotParried.OnClientEvent:Connect(function()
+		protect("gotParried", function()
+			HudController.showMessage(GOT_PARRIED_TEXT)
+			shake(ExperimentConfig.ScreenShake.Hurt)
+		end)
+	end)
+	Net.Parried.OnClientEvent:Connect(function()
+		protect("parry", function()
+			rewardFlash(PARRY_TEXT)
+			-- The hit-stop and shake come from DamageService's HitConfirm on the attacker.
 		end)
 	end)
 

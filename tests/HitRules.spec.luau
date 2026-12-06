@@ -83,6 +83,27 @@ test("chain with extra 0 hits only the first target", function()
 	eq(#hit, 1, "count")
 end)
 
+local FRONT = math.cos(math.rad(70))
+
+test("enemy parries when facing, ready, not busy and the roll is under the chance", function()
+	eq(HitRules.enemyParries(0.15, 0.1, 1, FRONT, 10, 5, false), true, "parry")
+	eq(HitRules.enemyParries(0.15, 0.15, 1, FRONT, 10, 5, false), false, "roll at the chance")
+end)
+
+test("enemy never parries from behind, while busy or on cooldown", function()
+	eq(HitRules.enemyParries(1, 0, -1, FRONT, 10, 5, false), false, "behind")
+	eq(HitRules.enemyParries(1, 0, 1, FRONT, 10, 5, true), false, "busy")
+	eq(HitRules.enemyParries(1, 0, 1, FRONT, 4, 5, false), false, "cooldown")
+end)
+
+test("enemy parry: chance 0 or NaN never parries", function()
+	local nan = 0 / 0
+	eq(HitRules.enemyParries(0, 0, 1, FRONT, 10, 5, false), false, "chance 0")
+	eq(HitRules.enemyParries(nan, 0, 1, FRONT, 10, 5, false), false, "NaN chance")
+	eq(HitRules.enemyParries(1, nan, 1, FRONT, 10, 5, false), false, "NaN roll")
+	eq(HitRules.enemyParries(1, 0, nan, FRONT, 10, 5, false), false, "NaN facing")
+end)
+
 print(`{passed} passed, {failed} failed`)
 if failed > 0 then
 	error("HitRules tests failed")

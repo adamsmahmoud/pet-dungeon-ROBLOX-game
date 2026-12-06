@@ -17,15 +17,25 @@
 
 	Who can be hit: any Model tagged Tags.Enemy with a living Humanoid. Players can't hit
 	each other (no PvP).
+
+	EXPERIMENTAL (ExperimentConfig.Block / HeavyAttack, 2026-12-06, not final):
+	- Block: hold to take less damage from hits in front of you. EnemyService asks
+	  PlayerCombatService.defend() before every hit; a hit in the first moment of a block
+	  is a PARRY: no damage, and the attacker's stagger bar fills (DamageService.addStagger).
+	- Heavy attack: the client says "started charging" and "let go"; the SERVER times the
+	  hold itself (it never trusts a charge amount from the client), then swings a wide hit.
+	- A dash cancels both.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
+local PhysicsService = game:GetService("PhysicsService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Animations = require(Shared:WaitForChild("Animations"))
 local Motion = require(Shared:WaitForChild("Motion"))
 local Net = require(Shared:WaitForChild("Net"))
 local Tags = require(Shared:WaitForChild("Tags"))
@@ -36,10 +46,20 @@ local CharacterConfig = require(Config:WaitForChild("CharacterConfig"))
 local ExperimentConfig = require(Config:WaitForChild("ExperimentConfig"))
 local NetConfig = require(Config:WaitForChild("NetConfig"))
 
-local RateLimit = require(script.Parent:WaitForChild("Core"):WaitForChild("RateLimit"))
+local ServerCore = script.Parent:WaitForChild("Core")
+local HitRules = require(ServerCore:WaitForChild("HitRules"))
+local RateLimit = require(ServerCore:WaitForChild("RateLimit"))
 local DamageService = require(script.Parent:WaitForChild("DamageService"))
 
 local EMPOWER_COLOR = Color3.fromRGB(255, 200, 60) -- perfect-dodge buff glow (cosmetic)
+-- EXPERIMENTAL block / heavy look (cosmetic).
+local CHARGE_GLOW_NAME = "HeavyChargeGlow"
+local CHARGE_COLOR = Color3.fromRGB(255, 150, 40)
+local CHARGE_TRANSPARENCY = 0.75 -- while charging...
+local CHARGE_FULL_TRANSPARENCY = 0.3 -- ...and brighter once fully charged
+local PARRY_RING_RADIUS = 6
+local ENEMY_PARRY_RING_RADIUS = 4
+local BLOCK_RING_RADIUS = 3
 
 -- Debug: draw every hitbox as a red box for a moment. Off for normal play.
 local DEBUG_HITBOXES = false
@@ -62,21 +82,38 @@ type Fighter = {
 	iframeEnd: number,
 	dashReadyAt: number,
 	empoweredUntil: number, -- EXPERIMENTAL perfect-dodge buff (ExperimentConfig)
+	-- EXPERIMENTAL block / heavy (ExperimentConfig.Block / HeavyAttack)
+	blocking: boolean,
+	blockStartedAt: number,
+	blockReadyAt: number, -- block can't start again before this (ReblockDelay)
+	charging: boolean,
+	chargeStartedAt: number,
+	heavyReadyAt: number,
 
 	connections: { RBXScriptConnection },
 }
 
 local PlayerCombatService = {}
 
+-- Every part of every player's character is in this collision group, so other systems
+-- can choose what passes through players (EnemyService: a charging boss).
+PlayerCombatService.COLLISION_GROUP = "DC_Players"
+
 local fighters: { [Player]: Fighter } = {}
 -- Sprint on/off per PLAYER (not per life), so holding Shift through a respawn keeps running.
 local sprintHeld: { [Player]: boolean } = {}
 
 -- One rate limiter per Request* remote (anti-spam, separate from gameplay cooldowns).
+-- EXPERIMENTAL enemy parries: rolls, and when each enemy may parry again.
+local parryRandom = Random.new()
+local enemyParryReadyAt: { [Model]: number } = {}
+
 local limiters: { [string]: RateLimit.Limiter } = {
 	RequestM1 = RateLimit.new(NetConfig.RateLimit.RequestM1),
 	RequestDash = RateLimit.new(NetConfig.RateLimit.RequestDash),
 	RequestSprint = RateLimit.new(NetConfig.RateLimit.RequestSprint),
+	RequestBlock = RateLimit.new(NetConfig.RateLimit.RequestBlock),
+	RequestHeavy = RateLimit.new(NetConfig.RateLimit.RequestHeavy),
 }
 
 local function now(): number
@@ -155,17 +192,94 @@ local function isEmpowered(f: Fighter): boolean
 	return ExperimentConfig.PerfectDodge.Enabled and now() < f.empoweredUntil
 end
 
-local function performHit(f: Fighter, spec: AttackConfig.AttackSpec, heavy: boolean)
+-- The size and shove of one swing. An M1's AttackSpec has these fields (and more), and so
+-- does ExperimentConfig.HeavyAttack, so both can be passed straight in.
+type HitShape = {
+	Reach: number,
+	Width: number,
+	PushSpeed: number,
+	PushDuration: number,
+}
+
+-- EXPERIMENTAL (ExperimentConfig.EnemyParry): does this enemy parry the player's punch?
+-- If so: no damage to it, a white ring on it, and the player is stunned for a moment.
+local function enemyParried(f: Fighter, model: Model): boolean
+	local settings = ExperimentConfig.EnemyParry
+	if not settings.Enabled then
+		return false
+	end
+	local root = model:FindFirstChild("HumanoidRootPart")
+	local enemyType = model:GetAttribute("EnemyType")
+	if not (root and root:IsA("BasePart")) or typeof(enemyType) ~= "string" then
+		return false -- training dummies have no type: they never parry
+	end
+	local chance: number? = settings.Chance[enemyType]
+	if not chance then
+		return false
+	end
+	local t = now()
+	local look = root.CFrame.LookVector
+	local toPlayer = f.root.Position - root.Position
+	local busyUntil = model:GetAttribute("BusyUntil")
+	local busy = DamageService.isStaggered(model) or (typeof(busyUntil) == "number" and t < busyUntil)
+	local parried = HitRules.enemyParries(
+		chance,
+		parryRandom:NextNumber(),
+		ActionRules.facingCos(look.X, look.Z, toPlayer.X, toPlayer.Z),
+		math.cos(math.rad(settings.FrontAngle)),
+		t,
+		enemyParryReadyAt[model] or 0,
+		busy
+	)
+	if not parried then
+		return false
+	end
+	if not enemyParryReadyAt[model] then
+		-- Forget the enemy when it's removed, so the table doesn't grow forever.
+		model.Destroying:Connect(function()
+			enemyParryReadyAt[model] = nil
+		end)
+	end
+	enemyParryReadyAt[model] = t + settings.Cooldown
+	-- Stunned: can't act, slow walk, combo reset. A dash can't get you out either
+	-- (canAct is false until the stun ends): that's the punishment.
+	f.busyUntil = t + settings.PlayerStun
+	f.actionWalkSpeed = settings.StunWalkSpeed
+	f.comboIndex = 0
+	f.actionToken += 1
+	Net.GotParried:FireClient(f.player, settings.PlayerStun)
+	Net.AreaRing:FireAllClients(root.Position, ENEMY_PARRY_RING_RADIUS, "Parry")
+	playCosmetic("parriedFlinch", function()
+		-- Played by the server on a player's character, so everyone sees the recoil.
+		Animations.playReaction(f.model, "Flinch")
+	end)
+	return true
+end
+
+-- Hits every enemy in the swing's box for `baseDamage`. `staggerMultiplier` scales how
+-- much stagger it builds (the heavy attack's job). `parryable` = enemies may parry it
+-- (EXPERIMENTAL; punches yes, the heavy no).
+local function performHit(
+	f: Fighter,
+	shape: HitShape,
+	baseDamage: number,
+	heavy: boolean,
+	staggerMultiplier: number,
+	parryable: boolean
+)
 	local empowered = isEmpowered(f)
 	local dodge = ExperimentConfig.PerfectDodge
-	local damage = if empowered then spec.Damage * dodge.DamageMultiplier else spec.Damage
-	for model in queryHitbox(f, spec.Reach, spec.Width) do
+	local damage = if empowered then baseDamage * dodge.DamageMultiplier else baseDamage
+	for model in queryHitbox(f, shape.Reach, shape.Width) do
+		if parryable and enemyParried(f, model) then
+			continue
+		end
 		-- DamageService also plays the flinch, damage numbers, stagger and hit-stop.
 		DamageService.hitEnemy(model, damage, "Player", {
 			attacker = f.player,
 			heavy = heavy,
 			empowered = empowered,
-			staggerMultiplier = if empowered then dodge.StaggerMultiplier else 1,
+			staggerMultiplier = staggerMultiplier * (if empowered then dodge.StaggerMultiplier else 1),
 		})
 
 		local root = model:FindFirstChild("HumanoidRootPart")
@@ -180,7 +294,7 @@ local function performHit(f: Fighter, spec: AttackConfig.AttackSpec, heavy: bool
 			-- velocity directly, because a standing enemy is "asleep" in the physics engine
 			-- and ignores a new constraint (lesson from combat-game).
 			if flat.Magnitude > 1e-3 then
-				Motion.push(root, flat.Unit * spec.PushSpeed, spec.PushDuration)
+				Motion.push(root, flat.Unit * shape.PushSpeed, shape.PushDuration)
 			end
 		end
 	end
@@ -196,6 +310,9 @@ end
 
 local function m1(f: Fighter): boolean
 	local t = now()
+	if f.blocking or f.charging then
+		return false -- let go of block / the heavy first
+	end
 	if not canAct(f, t) or t < f.comboCooldownUntil - CharacterConfig.Input.ServerTolerance then
 		return false
 	end
@@ -215,10 +332,126 @@ local function m1(f: Fighter): boolean
 	task.delay(spec.Startup, function()
 		-- Cancelled if the player died or respawned during the wind-up.
 		if isCurrent(f) and f.actionToken == token then
-			performHit(f, spec, index == #combo) -- the combo ender is a "heavy" hit
+			performHit(f, spec, spec.Damage, index == #combo, 1, true) -- the combo ender is a "heavy" hit
 		end
 	end)
 	return true
+end
+
+---------------------------------------------------------------------------------------
+-- EXPERIMENTAL block / parry and heavy attack (ExperimentConfig, not final)
+---------------------------------------------------------------------------------------
+
+local function removeChargeGlow(f: Fighter)
+	playCosmetic("chargeGlowOff", function()
+		local glow = f.model:FindFirstChild(CHARGE_GLOW_NAME)
+		if glow then
+			glow:Destroy()
+		end
+	end)
+end
+
+local function startBlock(f: Fighter): boolean
+	local t = now()
+	if not ExperimentConfig.Block.Enabled or f.charging then
+		return false
+	end
+	if f.blocking then
+		return true -- already blocking: nothing to do
+	end
+	if not f.alive or t < f.blockReadyAt - CharacterConfig.Input.ServerTolerance then
+		return false
+	end
+	-- Block may interrupt a punch or a heavy swing (it cancels that hit). Otherwise a block
+	-- pressed during a punch's recovery would be ignored, and parries would feel eaten.
+	f.blocking = true
+	f.blockStartedAt = t
+	f.comboIndex = 0
+	f.actionToken += 1
+	f.busyUntil = t
+	return true
+end
+
+local function stopBlock(f: Fighter)
+	if not f.blocking then
+		return
+	end
+	f.blocking = false
+	f.blockReadyAt = now() + ExperimentConfig.Block.ReblockDelay
+end
+
+local function startCharge(f: Fighter): boolean
+	local t = now()
+	local settings = ExperimentConfig.HeavyAttack
+	if not settings.Enabled or f.blocking or f.charging then
+		return false
+	end
+	local tolerance = CharacterConfig.Input.ServerTolerance
+	if not canAct(f, t) or t < f.heavyReadyAt - tolerance or t < f.comboCooldownUntil - tolerance then
+		return false
+	end
+	f.charging = true
+	f.chargeStartedAt = t
+	f.comboIndex = 0
+	f.actionToken += 1
+	local token = f.actionToken
+	-- An orange glow everyone sees while you wind up; brighter once fully charged.
+	playCosmetic("chargeGlow", function()
+		local old = f.model:FindFirstChild(CHARGE_GLOW_NAME)
+		if old then
+			old:Destroy()
+		end
+		local glow = Instance.new("Highlight")
+		glow.Name = CHARGE_GLOW_NAME
+		glow.FillColor = CHARGE_COLOR
+		glow.OutlineColor = CHARGE_COLOR
+		glow.FillTransparency = CHARGE_TRANSPARENCY
+		glow.Parent = f.model
+		task.delay(settings.MaxCharge, function()
+			if f.charging and f.actionToken == token and glow.Parent then
+				glow.FillTransparency = CHARGE_FULL_TRANSPARENCY
+			end
+		end)
+	end)
+	return true
+end
+
+-- Let go of the heavy: the server works out the charge from ITS OWN clock, then swings.
+local function releaseCharge(f: Fighter)
+	if not f.charging then
+		return
+	end
+	local settings = ExperimentConfig.HeavyAttack
+	local t = now()
+	f.charging = false
+	removeChargeGlow(f)
+	local charge = ActionRules.heavyCharge(f.chargeStartedAt, t, settings.MaxCharge)
+	local damage = ActionRules.heavyDamage(settings.MinDamage, settings.MaxDamage, charge)
+	f.busyUntil = t + settings.Recovery
+	f.actionWalkSpeed = settings.ChargeWalkSpeed
+	f.heavyReadyAt = t + settings.Cooldown
+	f.model:SetAttribute("HeavyReadyAt", f.heavyReadyAt)
+
+	f.actionToken += 1
+	local token = f.actionToken
+	task.delay(settings.Startup, function()
+		if not (isCurrent(f) and f.actionToken == token) then
+			return -- died or dashed during the swing
+		end
+		performHit(f, settings, damage, true, settings.StaggerMultiplier, false) -- can't be parried
+		-- A ring on the ground where the sweep landed, seen by everyone.
+		local look = f.root.CFrame.LookVector
+		local centre = f.root.Position + Vector3.new(look.X, 0, look.Z) * (settings.Reach / 2)
+		Net.AreaRing:FireAllClients(centre, settings.Width / 2, "Heavy")
+	end)
+end
+
+-- Dropped without swinging (a dash, or dying).
+local function cancelCharge(f: Fighter)
+	if f.charging then
+		f.charging = false
+		removeChargeGlow(f)
+	end
 end
 
 local function dash(f: Fighter): boolean
@@ -226,6 +459,9 @@ local function dash(f: Fighter): boolean
 	if not canAct(f, t) or t < f.dashReadyAt - CharacterConfig.Input.ServerTolerance then
 		return false
 	end
+	-- A dash breaks a block and drops a charging heavy.
+	stopBlock(f)
+	cancelCharge(f)
 	-- The client moves its own character (instant, no network wait); the server only
 	-- grants the i-frames and starts the cooldown.
 	f.comboIndex = 0
@@ -246,6 +482,50 @@ end
 function PlayerCombatService.isInvulnerable(player: Player): boolean
 	local f = fighters[player]
 	return f ~= nil and f.alive and now() < f.iframeEnd
+end
+
+-- EXPERIMENTAL (ExperimentConfig.Block, not final): EnemyService calls this before an
+-- enemy hit (one the boss's red attacks skip, like i-frames) lands on `player`.
+-- `origin` = where the hit comes from (the attacker, or a blast's centre); `attacker` =
+-- the enemy to stagger on a parry, if any. Returns the damage that gets through:
+-- the full amount (not blocking, or hit from behind), a fraction (blocked) or 0 (parried).
+function PlayerCombatService.defend(player: Player, amount: number, origin: Vector3, attacker: Model?): number
+	local settings = ExperimentConfig.Block
+	local f = fighters[player]
+	if not settings.Enabled or not f or not f.alive or not f.blocking then
+		return amount
+	end
+	local look = f.root.CFrame.LookVector
+	local to = origin - f.root.Position
+	local facing = ActionRules.facingCos(look.X, look.Z, to.X, to.Z)
+	local result = ActionRules.guard(
+		true,
+		f.blockStartedAt,
+		now(),
+		settings.ParryWindow,
+		facing,
+		math.cos(math.rad(settings.FrontAngle))
+	)
+	if result == "None" then
+		return amount
+	end
+	local position = f.root.Position
+	if result == "Parry" then
+		if attacker then
+			local root = attacker:FindFirstChild("HumanoidRootPart")
+			if root and root:IsA("BasePart") then
+				local gap = root.Position - position
+				if Vector3.new(gap.X, 0, gap.Z).Magnitude <= settings.ParryReach then
+					DamageService.addStagger(attacker, settings.ParryStagger, player)
+				end
+			end
+		end
+		Net.Parried:FireClient(player)
+		Net.AreaRing:FireAllClients(position, PARRY_RING_RADIUS, "Parry")
+		return 0
+	end
+	Net.AreaRing:FireAllClients(position, BLOCK_RING_RADIUS, "Block")
+	return amount * settings.DamageTaken
 end
 
 -- EXPERIMENTAL (ExperimentConfig.PerfectDodge, not final): called by EnemyService when
@@ -295,6 +575,8 @@ local function unregister(f: Fighter)
 	end
 	f.alive = false
 	f.actionToken += 1
+	f.blocking = false
+	cancelCharge(f)
 	if fighters[f.player] == f then
 		fighters[f.player] = nil
 	end
@@ -333,6 +615,12 @@ local function onCharacterAdded(player: Player, character: Model)
 		iframeEnd = 0,
 		dashReadyAt = 0,
 		empoweredUntil = 0,
+		blocking = false,
+		blockStartedAt = 0,
+		blockReadyAt = 0,
+		charging = false,
+		chargeStartedAt = 0,
+		heavyReadyAt = 0,
 		connections = {},
 	}
 	fighters[player] = f
@@ -343,6 +631,18 @@ local function onCharacterAdded(player: Player, character: Model)
 	humanoid.JumpHeight = CharacterConfig.Movement.JumpHeight
 	humanoid.WalkSpeed = CharacterConfig.Movement.WalkSpeed
 	character:SetAttribute("DashReadyAt", 0)
+	character:SetAttribute("HeavyReadyAt", 0)
+	-- Into the players' collision group: the parts there now and any added later
+	-- (accessories load in a moment after the character appears).
+	local function group(part: Instance)
+		if part:IsA("BasePart") then
+			part.CollisionGroup = PlayerCombatService.COLLISION_GROUP
+		end
+	end
+	for _, part in character:GetDescendants() do
+		group(part)
+	end
+	table.insert(f.connections, character.DescendantAdded:Connect(group))
 
 	table.insert(
 		f.connections,
@@ -368,18 +668,26 @@ end
 local function update()
 	local t = now()
 	local movement = CharacterConfig.Movement
+	local heavy = ExperimentConfig.HeavyAttack
 	for _, f in fighters do
 		if not f.alive then
 			continue
 		end
-		local speed = ActionRules.walkSpeed(
-			t,
-			f.busyUntil,
-			f.actionWalkSpeed,
-			sprintHeld[f.player] == true,
-			movement.WalkSpeed,
-			movement.SprintSpeed
-		)
+		-- Held the heavy too long: it swings on its own (so nobody walks around charged).
+		if f.charging and t - f.chargeStartedAt >= heavy.MaxHold then
+			releaseCharge(f)
+		end
+		local speed = if f.blocking
+			then ExperimentConfig.Block.WalkSpeed
+			elseif f.charging then heavy.ChargeWalkSpeed
+			else ActionRules.walkSpeed(
+				t,
+				f.busyUntil,
+				f.actionWalkSpeed,
+				sprintHeld[f.player] == true,
+				movement.WalkSpeed,
+				movement.SprintSpeed
+			)
 		if f.humanoid.WalkSpeed ~= speed then
 			f.humanoid.WalkSpeed = speed
 		end
@@ -403,6 +711,9 @@ local function fighterForRequest(player: Player, limiterName: string): Fighter?
 end
 
 function PlayerCombatService.init()
+	if not PhysicsService:IsCollisionGroupRegistered(PlayerCombatService.COLLISION_GROUP) then
+		PhysicsService:RegisterCollisionGroup(PlayerCombatService.COLLISION_GROUP)
+	end
 	Players.PlayerAdded:Connect(function(player)
 		player.CharacterAdded:Connect(function(character)
 			onCharacterAdded(player, character)
@@ -454,6 +765,42 @@ function PlayerCombatService.init()
 			return
 		end
 		sprintHeld[player] = held
+	end)
+
+	-- EXPERIMENTAL block / heavy. Same rule as sprint: only a PRESS is rate-limited; a
+	-- release always counts, or a dropped "let go" would leave you stuck blocking.
+	Net.RequestBlock.OnServerEvent:Connect(function(player, held: unknown)
+		if typeof(held) ~= "boolean" then
+			return
+		end
+		if not held then
+			local f = fighters[player]
+			if f then
+				stopBlock(f)
+			end
+			return
+		end
+		local f = fighterForRequest(player, "RequestBlock")
+		if f and not startBlock(f) then
+			Net.ActionRejected:FireClient(player, "Block")
+		end
+	end)
+	Net.RequestHeavy.OnServerEvent:Connect(function(player, held: unknown)
+		if typeof(held) ~= "boolean" then
+			return
+		end
+		if not held then
+			-- Letting go can only swing a heavy the server itself saw start charging.
+			local f = fighters[player]
+			if f and f.alive then
+				releaseCharge(f)
+			end
+			return
+		end
+		local f = fighterForRequest(player, "RequestHeavy")
+		if f and not startCharge(f) then
+			Net.ActionRejected:FireClient(player, "Heavy")
+		end
 	end)
 
 	RunService.Heartbeat:Connect(update)

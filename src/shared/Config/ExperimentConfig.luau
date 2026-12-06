@@ -21,6 +21,12 @@
 	                 a big red number
 	  PetSkills      (added later 2026-12-04) each pet type's FIRST skill, fired with key 1-N
 	                 (N = that pet's equip slot) or by tapping its button
+	  Block          (2026-12-06) hold F to block hits from the front; press it just before
+	                 a hit lands to PARRY: no damage and the attacker's stagger bar fills
+	  EnemyParry     (2026-12-06) enemies sometimes parry your PUNCHES (never the heavy):
+	                 no damage, and you're stunned for a moment. For extra difficulty
+	  HeavyAttack    (2026-12-06) hold R to charge, release to swing a wide heavy hit that
+	                 hits groups and builds lots of stagger. Longer hold = more damage
 ]]
 
 export type PetSkillDef = {
@@ -143,6 +149,75 @@ local ExperimentConfig = {
 				ChainRange = 14, -- ...each within this many studs of the last one hit
 			},
 		} :: { [string]: PetSkillDef },
+	},
+
+	-- Only attacks that glow white/orange/yellow can be blocked. The boss's RED attacks
+	-- can't (same rule as the dash: walk out of the red).
+	Block = {
+		Enabled = true,
+		DamageTaken = 0.3, -- a blocked hit still does this fraction of its damage
+		FrontAngle = 75, -- degrees either side of where you face that the block covers
+		-- Seconds after pressing block in which a hit is parried. 0.2 felt far too generous
+		-- (playtest 2026-12-06).
+		ParryWindow = 0.12,
+		-- Stagger a parry adds to the attacker. Brute 60 / Caster 40 / Warcaller 90 =
+		-- instantly staggered; the boss (300) needs three parries.
+		ParryStagger = 100,
+		ParryReach = 14, -- studs: only attackers this close get staggered (not a far bolt)
+		-- After letting go, block can't start again for this long. Without it, mashing the
+		-- key would keep the parry window open almost all the time.
+		ReblockDelay = 0.4,
+		WalkSpeed = 8, -- while blocking (no sprinting)
+	},
+
+	-- How an enemy's normal attack tells you WHEN to parry. The enemy plays a wind-up clip
+	-- (fist raised, held a beat, then a fast smash: Enemy_Strike) while glowing faintly;
+	-- `Lead` seconds before the hit the glow FLASHES bright: that's your cue. Lead must be
+	-- longer than Block.ParryWindow, or you'd have to press before the flash.
+	ParryFlash = {
+		Enabled = true,
+		Lead = 0.3, -- seconds before the hit lands
+		Duration = 0.15, -- how long the bright flash lasts
+		-- Glow before the flash (0 = solid, 1 = invisible). With Enabled off, the old
+		-- steady glow (0.4) is used for the whole wind-up instead.
+		DimTransparency = 0.75,
+	},
+
+	-- Enemies parrying YOU. Only your M1 punches (the heavy breaks through: it's the
+	-- answer to an enemy that keeps parrying), only from the front, and never while the
+	-- enemy is mid-attack or kneeling. Turn Enabled off to compare difficulty.
+	EnemyParry = {
+		Enabled = true,
+		-- Chance per punch that lands on that enemy type (EnemyConfig.Enemies keys).
+		Chance = {
+			Brute = 0.12,
+			Caster = 0.05,
+			Warcaller = 0.1,
+			Warden = 0.08,
+		} :: { [string]: number },
+		FrontAngle = 70, -- degrees either side of where the enemy faces
+		Cooldown = 4, -- seconds before the same enemy can parry again
+		PlayerStun = 0.7, -- seconds you can't act after being parried
+		StunWalkSpeed = 6,
+	},
+
+	HeavyAttack = {
+		Enabled = true,
+		MaxCharge = 1.0, -- seconds of holding for full damage
+		MaxHold = 2.5, -- held this long, it swings on its own
+		MinDamage = 12, -- a tap (a full M1 combo is 17)
+		MaxDamage = 32, -- fully charged
+		Startup = 0.2, -- seconds from letting go to the hit landing
+		Recovery = 0.55, -- seconds from letting go until you can act again
+		Cooldown = 3, -- seconds from letting go until the next heavy
+		Reach = 7, -- studs in front of you (M1 reaches 5)
+		Width = 11, -- studs wide: a sweep that catches groups (M1 is 5)
+		StaggerMultiplier = 2.5, -- stagger build-up compared with an M1 of the same damage
+		ChargeWalkSpeed = 7, -- while charging and swinging
+		PushSpeed = 35, -- enemies hit are knocked back this fast...
+		PushDuration = 0.15, -- ...for this long (~5 studs)
+		LungeSpeed = 30, -- your step into the swing (~3 studs)
+		LungeDuration = 0.1,
 	},
 }
 

@@ -65,11 +65,14 @@ local Net = {
 	RequestSprint = remote("RequestSprint"), -- (held: boolean) started / stopped sprinting
 	RequestPetInventory = remote("RequestPetInventory"), -- () send me my pets (menu opened / joined)
 	RequestEquipPet = remote("RequestEquipPet"), -- (uid: string, equip: boolean) equip or unequip one pet
-	RequestPetCommand = remote("RequestPetCommand"), -- (target: Model) R: send my pets at my locked-on target
+	RequestPetCommand = remote("RequestPetCommand"), -- (target: Model?) I locked onto this enemy (nil = unlocked): pets follow
 	-- EXPERIMENTAL (ExperimentConfig.PetSkills): (slot: number) keys 1-N: fire the skill of
 	-- my pet in equip slot N
 	RequestPetSkill = remote("RequestPetSkill"),
 	RequestLeaveRun = remote("RequestLeaveRun"), -- () results screen's "Back to hub" after a win
+	-- EXPERIMENTAL (ExperimentConfig.Block / HeavyAttack):
+	RequestBlock = remote("RequestBlock"), -- (held: boolean) started / stopped blocking
+	RequestHeavy = remote("RequestHeavy"), -- (held: boolean) started charging / let go to swing
 
 	-- Server -> client
 	ActionRejected = remote("ActionRejected"), -- (kind: string) the server refused an action the client predicted
@@ -81,14 +84,17 @@ local Net = {
 	-- your run ended: show the results / "YOU DIED" screen
 	RunResult = remote("RunResult"),
 	EnemyShot = unreliable("EnemyShot"), -- (from: Vector3, to: Vector3) a ranged enemy fired: draw its bolt
-	-- (position: Vector3, radius: number, kind: "Shout" | "Blast") a shout or an elite's
-	-- explosion landed: draw the ring
+	-- (position: Vector3, radius: number, kind: "Shout" | "Blast" | "Parry" | "Block" |
+	-- "Heavy") a shout, an elite's explosion, a parry/block or your heavy swing: draw the ring
 	AreaRing = unreliable("AreaRing"),
 	-- EXPERIMENTAL (ExperimentConfig, not final):
 	DamageNumber = unreliable("DamageNumber"), -- (position: Vector3, amount: number, kind: string) to everyone
 	-- (target: Model, kind: "Hit" | "Heavy" | "Stagger") YOUR hit landed: hit-stop + shake
 	HitConfirm = unreliable("HitConfirm"),
 	PerfectDodge = remote("PerfectDodge"), -- () you dashed through an attack: buff on, dash refreshed
+	Parried = remote("Parried"), -- () you parried a hit: flash + "PARRY!" (ExperimentConfig.Block)
+	-- (stunSeconds: number) an enemy parried your punch: you're stunned (ExperimentConfig.EnemyParry)
+	GotParried = remote("GotParried"),
 	-- (skillId: string, points: { Vector3 }, radius: number) a pet used its skill: draw a
 	-- bolt through the points (pet first) and, if radius > 0, a burst ring at the last one
 	PetSkillFx = unreliable("PetSkillFx"),

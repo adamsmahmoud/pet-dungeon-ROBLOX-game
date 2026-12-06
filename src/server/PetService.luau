@@ -18,7 +18,8 @@
 
 	Targets (design decisions):
 	  - Default: the living enemy closest to the PLAYER, within AggroRange of the player.
-	  - R command: the player's locked-on enemy, until it dies or leaves LeashRange.
+	  - Locked on: the player's lock-on target (sent by LockOnController on every lock and
+	    unlock), until it dies or leaves LeashRange. Replaced the R command 2026-12-06.
 	A pet never chases further than LeashRange from its player.
 
 	Health lives on the pet Model as Attributes (Health, MaxHealth), which replicate, so
@@ -108,7 +109,7 @@ type Owner = {
 	player: Player,
 	root: BasePart?, -- nil while dead / no character
 	pets: { [string]: ActivePet }, -- uid -> spawned pet
-	commandTarget: Model?, -- set by R; nil = default targeting
+	commandTarget: Model?, -- the player's lock-on target; nil = default targeting
 	inStage: boolean, -- in a stage run (see setInStage)
 	deadForStage: { [string]: boolean }, -- uids killed this run: not respawned until it ends
 }
@@ -886,13 +887,21 @@ function PetService.init()
 		sendInventory(player)
 	end)
 
-	-- (target: Model) R: "my pets attack this enemy".
+	-- (target: Model?) you locked onto an enemy (pets attack it) or unlocked (nil: pets go
+	-- back to default targeting).
 	Net.RequestPetCommand.OnServerEvent:Connect(function(player, target: unknown)
-		-- A real Instance, really a Model (a client can send look-alike tables).
-		if typeof(target) ~= "Instance" or not target:IsA("Model") then
+		if not allowed(player, "RequestPetCommand") then
 			return
 		end
-		if not allowed(player, "RequestPetCommand") then
+		if target == nil then
+			local owner = owners[player]
+			if owner then
+				owner.commandTarget = nil
+			end
+			return
+		end
+		-- A real Instance, really a Model (a client can send look-alike tables).
+		if typeof(target) ~= "Instance" or not target:IsA("Model") then
 			return
 		end
 		local owner = owners[player]
