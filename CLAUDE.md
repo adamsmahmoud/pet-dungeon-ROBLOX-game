@@ -24,6 +24,10 @@ Follows the roblox-code skill; this file is the short version for this project.
   Gates: format (StyLua), lint (Selene), types (luau-lsp), tests (Lune). A syntax error
   fails the first gate; `rojo build` alone would not catch it.
 - Never edit scripts in Studio: Rojo overwrites them from these files.
+- **The live game must play exactly like the Studio playtest.** Nothing ships as
+  "Studio-only": a new animation is uploaded (Animation asset, `.rbxm` built by Rojo into
+  `build/anims/`) and its id added to `AnimationConfig.Published` in the same change.
+  Before calling a version done, check for anything that only works in Studio.
 - Tool versions are pinned in `rokit.toml`. Packages are only added with the user's OK.
 
 ## Testing in Studio

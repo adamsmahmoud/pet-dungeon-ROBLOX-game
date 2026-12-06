@@ -7,9 +7,10 @@
 	  directly (Studio-only temporary ids), so nothing needs publishing to test.
 	- Live game: the uploaded Animation asset ids below.
 
-	All of these were made and uploaded for the combat-game project (owner: your Roblox
-	account). An animation asset plays in any experience owned by the same account, so
-	Dungeon Critters can reuse them. If this game is ever moved to a group, they have to be
+	The fist/dash/flinch clips were made and uploaded for the combat-game project; the
+	experimental combat clips were uploaded for this game (owner: your Roblox account).
+	An animation asset plays in any experience owned by the same account, so Dungeon
+	Critters can reuse them. If this game is ever moved to a group, they have to be
 	re-uploaded to that group.
 ]]
 
@@ -29,20 +30,24 @@ local AnimationConfig = {
 		-- (2026-12-04). Played by the server on enemies, which have no running Animate.
 		Walk = "rbxassetid://913402848",
 		Idle = "rbxassetid://507766388",
+		-- EXPERIMENTAL combat clips (ExperimentConfig), hand-keyed in Shared.Anims and
+		-- uploaded 2026-12-06 through Open Cloud from build/anims (rojo build of each
+		-- .model.json), so the live game shows exactly what the Studio playtest showed.
+		-- Re-upload and replace the id whenever a .model.json changes.
+		Stagger_Kneel = "rbxassetid://127766773287769",
+		Block_Guard = "rbxassetid://135095062927761",
+		Heavy_Charge = "rbxassetid://95758962903800",
+		Heavy_Swing = "rbxassetid://127070113263694",
+		Enemy_Strike = "rbxassetid://85896325248833",
 	} :: { [string]: string },
 
 	-- Reaction name -> animation(s). A list = alternate between them, so two flinches in a
 	-- row don't look identical.
 	Reactions = {
 		Flinch = { "Flinch_1", "Flinch_2" },
-		-- EXPERIMENTAL stagger (ExperimentConfig, not final). Hand-keyed kneel, generated
-		-- 2026-12-04; Studio-only for now: it has no published id, so a live server would
-		-- warn and skip it until it's uploaded and its id added to Published above.
+		-- EXPERIMENTAL stagger (ExperimentConfig, not final). Hand-keyed kneel.
 		Stagger = { "Stagger_Kneel" },
 	} :: { [string]: { string } },
-	-- EXPERIMENTAL block / heavy clips (Block_Guard, Heavy_Charge, Heavy_Swing) and the
-	-- enemies' attack clip (Enemy_Strike): hand-keyed, generated 2026-12-06, Studio-only
-	-- like Stagger_Kneel (no published ids yet).
 
 	-- Dash animation per direction (shared/Core/DashDirection picks the direction).
 	Dash = {
