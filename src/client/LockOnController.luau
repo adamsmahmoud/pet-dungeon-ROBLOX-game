@@ -21,6 +21,9 @@
 	is sent to the server (Net.RequestPetCommand), which checks the target (an enemy,
 	alive, within range) before any pet acts on it. Unlocked = pets go back to the enemy
 	closest to you.
+
+	EXPERIMENT wave arena: no lock-on there (the Player attribute Tags.InArena is true).
+	Aiming with the mouse replaces it, and a lock would turn the camera away from your aim.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -178,7 +181,15 @@ local function bestTarget(): Model?
 	return bestOnScreen or bestOffScreen
 end
 
+-- True while in the wave arena, where lock-on is off.
+local function inArena(): boolean
+	return player:GetAttribute(Tags.InArena) == true
+end
+
 local function toggle()
+	if inArena() then
+		return
+	end
 	if target then
 		LockOnController.unlock()
 	else
@@ -204,7 +215,7 @@ end
 -- Locks onto (or off) the enemy under a screen point.
 local function tapAt(position: Vector2)
 	local camera = Workspace.CurrentCamera
-	if not camera then
+	if not camera or inArena() then
 		return
 	end
 	local ray = camera:ViewportPointToRay(position.X, position.Y)
@@ -278,6 +289,12 @@ function LockOnController.init()
 	-- A new life starts unlocked (the old character's AutoRotate setting died with it).
 	player.CharacterAdded:Connect(function()
 		LockOnController.unlock()
+	end)
+	-- Entering the arena drops any lock you had.
+	player:GetAttributeChangedSignal(Tags.InArena):Connect(function()
+		if inArena() then
+			LockOnController.unlock()
+		end
 	end)
 	-- Right after the camera, so the character turns using this frame's positions.
 	RunService:BindToRenderStep(RENDER_STEP_NAME, Enum.RenderPriority.Camera.Value + 2, step)

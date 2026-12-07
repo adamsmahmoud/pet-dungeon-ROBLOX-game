@@ -22,7 +22,9 @@ local EnemyRules = {}
 --   Attack  wind up, then hit (melee) or shoot (ranged)
 --   Dash    wind up, then lunge across the gap (enemies with a Dash)
 --   Shout   wind up, then stun every pet close by (enemies with a Shout)
-export type Action = "Idle" | "Chase" | "Retreat" | "Hold" | "Attack" | "Dash" | "Shout"
+--   Special the enemy's one special move (EnemyConfig Special: Beam, Blink, Burrow,
+--           Shield or Summon; EXPERIMENT wave enemies, 2026-12-06)
+export type Action = "Idle" | "Chase" | "Retreat" | "Hold" | "Attack" | "Dash" | "Shout" | "Special"
 
 -- The facts decide() needs. Optional fields are nil when the enemy doesn't have that
 -- ability (no Dash = dashMin/dashMax nil, not ranged = retreatDistance nil).
@@ -37,10 +39,18 @@ export type Situation = {
 	dashMin: number?,
 	dashMax: number?,
 	petsInShout: number, -- pets inside the shout radius (0 if it has no Shout)
+	-- The special move (nil fields = it has none). It's used when ready, the target is
+	-- between specialMin and specialMax, and specialWanted isn't false (e.g. a Shield
+	-- with no ally to shield, or a Summon with too many adds out already).
+	specialReadyAt: number?,
+	specialMin: number?,
+	specialMax: number?,
+	specialWanted: boolean?,
 }
 
 -- Priority order, top wins:
 --   1. Shout, if it's ready and would stun at least one pet (the nastiest move first).
+--   1b. Special, if ready, wanted and the target is in its range band.
 --   2. Dash, if it's ready and the target is in the "gap" band (too far to hit, close
 --      enough to lunge at). This is what stops players simply walking away.
 --   3. In attack range: attack if ready; else a ranged enemy backs off from a target
@@ -53,6 +63,18 @@ function EnemyRules.decide(s: Situation): Action
 	end
 	if s.petsInShout > 0 and s.now >= s.shoutReadyAt then
 		return "Shout"
+	end
+	local specialAt, specialMin, specialMax = s.specialReadyAt, s.specialMin, s.specialMax
+	if
+		specialAt
+		and specialMin
+		and specialMax
+		and s.specialWanted ~= false
+		and s.now >= specialAt
+		and distance >= specialMin
+		and distance <= specialMax
+	then
+		return "Special"
 	end
 	local dashMin, dashMax = s.dashMin, s.dashMax
 	if dashMin and dashMax and distance >= dashMin and distance <= dashMax and s.now >= s.dashReadyAt then

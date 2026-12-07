@@ -39,6 +39,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Animations = require(Shared:WaitForChild("Animations"))
 local Motion = require(Shared:WaitForChild("Motion"))
 local Net = require(Shared:WaitForChild("Net"))
+local Tags = require(Shared:WaitForChild("Tags"))
 local Core = Shared:WaitForChild("Core")
 local ActionRules = require(Core:WaitForChild("ActionRules"))
 local DashDirection = require(Core:WaitForChild("DashDirection"))
@@ -197,8 +198,15 @@ local function tryM1(): boolean
 	return true
 end
 
+-- EXPERIMENT wave arena: there the rifle (GunController) owns left-click and R, so
+-- punches, block and the heavy are off. Dash and sprint still work. (The server
+-- refuses them too; this just stops the client playing a punch that won't happen.)
+local function meleeOff(): boolean
+	return player:GetAttribute(Tags.InArena) == true
+end
+
 local function pressM1()
-	if state.blocking or state.charging then
+	if state.blocking or state.charging or meleeOff() then
 		return -- not buffered either: letting go of block shouldn't throw a punch
 	end
 	if not tryM1() then
@@ -216,7 +224,7 @@ end
 local function startBlock()
 	local t = now()
 	local character = state.character
-	if not ExperimentConfig.Block.Enabled or state.blocking or state.charging then
+	if not ExperimentConfig.Block.Enabled or state.blocking or state.charging or meleeOff() then
 		return
 	end
 	if not character or not alive() or t < state.blockReadyAt then
@@ -253,7 +261,7 @@ end
 local function startCharge()
 	local t = now()
 	local character = state.character
-	if not ExperimentConfig.HeavyAttack.Enabled or state.blocking or state.charging then
+	if not ExperimentConfig.HeavyAttack.Enabled or state.blocking or state.charging or meleeOff() then
 		return
 	end
 	if not character or not canAct(t) or t < state.comboCooldownUntil then

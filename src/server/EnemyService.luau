@@ -4,7 +4,7 @@
 	walking, and their telegraphed attacks (hit, shot, dash, shout).
 
 	Who asks for enemies: StageService, one "group" per room (spawnGroup / aliveCount /
-	clearAll). EnemyService doesn't know about rooms or doors; it only counts enemies per
+	clearGroups). EnemyService doesn't know about rooms or doors; it only counts enemies per
 	group name, so the boss in M5 can reuse it.
 
 	Enemies are R15 rigs (same as the training dummies) tinted per type and tagged
@@ -36,6 +36,22 @@
 	fills it; a staggered enemy kneels and this service stops its AI), some spawn as
 	elites (Shielded / Swift / Volatile), and an attack blocked by a player's dash
 	i-frames counts as a perfect dodge (PlayerCombatService.perfectDodge).
+
+	EXPERIMENT wave arena (2026-12-06): WaveService spawns its waves here too, with
+	SpawnOptions: a longer aggro range (the meadow is huge), tougher health per wave, and a
+	"pet penalty" so arena enemies pick players over pets. Because the arena and the dungeon
+	can run at the same time, clearing and kill counts work per GROUP NAME PREFIX
+	(clearGroups("Room"), clearGroups("Wave")), never "every enemy in the game".
+	Everyone skips stowed pets (PetService recall) and downed players who are spectating.
+
+	EXPERIMENT wave enemies (2026-12-06, a TEST of the user's picks, not final): extra
+	pieces an EnemyDef can switch on (see EnemyConfig):
+	  - Special: one special move (Beam, Blink, Burrow, Shield, Summon), chosen by
+	    EnemyRules.decide like any other action.
+	  - Projectile: a slow thorn part the server flies itself; bullets can shoot it down
+	    (EnemyService.shootProjectile, called by GunService).
+	  - SplitInto: becomes smaller enemies when it dies.
+	  - Look: hover height (flyers), wings (clients flap them), a crystal weak point.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -100,8 +116,29 @@ local MOVING_SPEED = 0.5 -- studs/s: faster than this counts as walking
 -- from skating (Roblox's own Animate script scales its walk the same way).
 local WALK_CLIP_SPEED = 16
 local LOCOMOTION_FADE = 0.2 -- seconds to blend between walk and idle
+-- EXPERIMENT wave enemies: looks and effects (cosmetic).
+local THORNS_FOLDER_NAME = "Thorns" -- inside the Enemies folder: flying thorn parts
+local THORN_SIZE = Vector3.new(0.5, 0.5, 1.6)
+local THORN_COLOR = Color3.fromRGB(150, 230, 80)
+local BEAM_COLOR = Color3.fromRGB(120, 255, 140)
+local BEAM_FLASH_TIME = 0.25
+local BURROW_DEPTH = 20 -- studs under the floor while burrowed (out of every ray's way)
+local WING_NAMES = { "WingL", "WingR" } -- parts; their joints are named "<part>Joint"
+local WING_TRANSPARENCY = 0.2
+local CRYSTAL_COLOR = Color3.fromRGB(110, 255, 220)
+local LOOK_LIGHT_RANGE = 14
+local LOOK_LIGHT_BRIGHTNESS = 2
 type EnemyDef = EnemyConfig.EnemyDef
 type BossSpec = EnemyConfig.BossSpec
+type SpecialSpec = EnemyConfig.SpecialSpec
+
+-- Optional overrides for one spawn (the wave arena). Anything left out = the normal value.
+export type SpawnOptions = {
+	aggroRange: number?, -- replaces the type's AggroRange
+	healthMultiplier: number?, -- on top of the party-size scaling
+	petPenalty: number?, -- replaces EnemyConfig.PetTargetPenalty
+	owner: Model?, -- the enemy that summoned this one (Hive Mother), to count its adds
+}
 
 -- One spawned enemy.
 type Enemy = {
@@ -122,6 +159,9 @@ type Enemy = {
 	summonReadyAt: number,
 	enraged: boolean, -- phase 2
 	partySize: number, -- for the health of the adds it summons
+	options: SpawnOptions, -- passed on to the adds it summons, too
+	aggroRange: number, -- notices targets this close (type's AggroRange, or the override)
+	petPenalty: number, -- studs a pet must be CLOSER than a player to be chosen
 	token: number, -- bumped on death, so a scheduled hit from a dead enemy never lands
 	-- Cosmetic: looping walk/idle clips and which one is on. Nil if they failed to load.
 	walkTrack: AnimationTrack?,
@@ -130,6 +170,21 @@ type Enemy = {
 	-- EXPERIMENTAL (ExperimentConfig):
 	staggered: boolean, -- kneeling right now
 	elite: string?, -- "Shielded" | "Swift" | "Volatile", nil = normal
+	-- EXPERIMENT wave enemies:
+	specialReadyAt: number,
+	owner: Model?, -- who summoned it (nil = spawned by the wave)
+	standHeight: number, -- root height above the floor when standing (flyers: higher)
+}
+
+-- A thorn in flight (Projectile enemies).
+type Thorn = {
+	part: BasePart,
+	direction: Vector3, -- unit
+	speed: number,
+	travelled: number,
+	maxDistance: number,
+	hitRadius: number,
+	damage: number,
 }
 
 -- Something an enemy can attack: a player's character or a pet.
@@ -146,12 +201,15 @@ local enemies: { [Model]: Enemy } = {}
 -- Enemies asked for but still being built (building a rig yields), per group. Counted
 -- as alive, or a room would look "cleared" for the moment before its enemies appear.
 local pending: { [string]: number } = {}
--- Bumped by clearAll(), so an enemy that finishes building after a clear is thrown away.
-local generation = 0
--- Enemies killed since the last clearAll() (one run): the results screen's
--- "Enemies defeated" number. Boss adds count too.
-local defeated = 0
+-- Per group: bumped by clearGroups(), so an enemy that finishes building after a clear
+-- is thrown away.
+local generations: { [string]: number } = {}
+-- Per group: enemies killed since the group was last cleared (one run): the results
+-- screen's "Enemies defeated" number. Boss adds count too (they join the boss's group).
+local defeatedByGroup: { [string]: number } = {}
 local folder: Folder
+local thornsFolder: Folder
+local thorns: { Thorn } = {}
 local random = Random.new()
 
 local function now(): number
@@ -180,6 +238,24 @@ local function isCurrent(enemy: Enemy, token: number): boolean
 	return enemy.alive and enemy.token == token
 end
 
+local function groupGeneration(group: string): number
+	return generations[group] or 0 -- never cleared yet
+end
+
+-- A downed player in the wave arena, watching from the sidelines: not a target.
+local function isSpectating(player: Player): boolean
+	return player:GetAttribute(Tags.Spectating) == true
+end
+
+-- A pet that is alive, in the world and not stowed away (PetService recall).
+local function petTargetable(pet: Instance): boolean
+	return pet:IsA("Model")
+		and pet:IsDescendantOf(Workspace)
+		and pet.PrimaryPart ~= nil
+		and (pet:GetAttribute("Health") :: number? or 0) > 0
+		and pet:GetAttribute("Stowed") ~= true
+end
+
 ---------------------------------------------------------------------------------------
 -- Targets
 ---------------------------------------------------------------------------------------
@@ -197,12 +273,14 @@ local function targetAlive(target: Target): boolean
 end
 
 -- The closest living player character or pet within `range` (flat) of `position`.
-local function closestTarget(position: Vector3, range: number): Target?
+-- A pet counts as `petPenalty` studs further away than it is, so with a penalty enemies
+-- prefer players and only go for a pet that's well in their face (wave arena).
+local function closestTarget(position: Vector3, range: number, petPenalty: number): Target?
 	local best: Target? = nil
 	local bestDistance = range
 	for _, player in Players:GetPlayers() do
 		local character = player.Character
-		if not character then
+		if not character or isSpectating(player) then
 			continue
 		end
 		local humanoid = character:FindFirstChildOfClass("Humanoid")
@@ -216,12 +294,12 @@ local function closestTarget(position: Vector3, range: number): Target?
 		end
 	end
 	for _, pet in CollectionService:GetTagged(Tags.Pet) do
-		if not (pet:IsA("Model") and pet:IsDescendantOf(Workspace)) then
+		if not (pet:IsA("Model") and petTargetable(pet)) then
 			continue
 		end
 		local root = pet.PrimaryPart
-		if root and (pet:GetAttribute("Health") :: number? or 0) > 0 then
-			local distance = flatDistance(root.Position, position)
+		if root then
+			local distance = flatDistance(root.Position, position) + petPenalty
 			if distance <= bestDistance then
 				best = { model = pet, root = root, humanoid = nil, player = nil }
 				bestDistance = distance
@@ -231,11 +309,11 @@ local function closestTarget(position: Vector3, range: number): Target?
 	return best
 end
 
--- Every living pet within `radius` (flat) of `position`.
+-- Every living, not-stowed pet within `radius` (flat) of `position`.
 local function petsWithin(position: Vector3, radius: number): { Model }
 	local found = {}
 	for _, pet in CollectionService:GetTagged(Tags.Pet) do
-		if pet:IsA("Model") and pet:IsDescendantOf(Workspace) and pet.PrimaryPart then
+		if pet:IsA("Model") and petTargetable(pet) and pet.PrimaryPart then
 			if flatDistance(pet.PrimaryPart.Position, position) <= radius then
 				table.insert(found, pet)
 			end
@@ -366,7 +444,35 @@ local function startAttack(enemy: Enemy, target: Target, t: number)
 			return
 		end
 		local distance = flatDistance(target.root.Position, enemy.root.Position)
-		if def.Kind == "Ranged" then
+		local projectile = def.Projectile
+		if def.Kind == "Ranged" and projectile then
+			-- A real thorn that flies; it hits whoever it reaches (or gets shot down).
+			local from = enemy.root.Position
+			local aim = target.root.Position - from
+			if aim.Magnitude > 1e-3 then
+				local part = Instance.new("Part")
+				part.Name = "Thorn"
+				part.Anchored = true
+				part.CanCollide = false
+				part.CanTouch = false
+				part.CastShadow = false
+				part.Material = Enum.Material.Neon
+				part.Color = THORN_COLOR
+				part.Size = THORN_SIZE
+				part.CFrame = CFrame.lookAt(from, from + aim)
+				part.Parent = thornsFolder
+				local thorn: Thorn = {
+					part = part,
+					direction = aim.Unit,
+					speed = projectile.Speed,
+					travelled = 0,
+					maxDistance = projectile.MaxDistance,
+					hitRadius = projectile.HitRadius,
+					damage = def.Damage,
+				}
+				table.insert(thorns, thorn)
+			end
+		elseif def.Kind == "Ranged" then
 			-- The bolt always flies (so you see the shot you dodged); damage only in reach.
 			Net.EnemyShot:FireAllClients(enemy.root.Position, target.root.Position)
 			local inReach = distance <= def.AttackRange * EnemyConfig.RangedReachFactor
@@ -463,7 +569,13 @@ end
 
 -- Forward declarations: defined further down (spawning), used by the boss's Summon.
 local targetsWithin: (position: Vector3, radius: number) -> { Target }
-local spawnAt: (group: string, typeIds: { string }, positions: { Vector3 }, partySize: number) -> ()
+local spawnAt: (
+	group: string,
+	typeIds: { string },
+	positions: { Vector3 },
+	partySize: number,
+	options: SpawnOptions
+) -> ()
 
 -- Height of the floor under `position` (so red shapes lie ON the ground, whatever the
 -- boss's size). Ignores enemies, characters and pets.
@@ -659,15 +771,260 @@ local function startSummon(enemy: Enemy, boss: BossSpec, t: number)
 			local offset = Vector3.new(math.cos(angle), 0, math.sin(angle)) * summon.Spread
 			table.insert(positions, Vector3.new(center.X + offset.X, floorY, center.Z + offset.Z))
 		end
-		spawnAt(enemy.group, summon.Adds, positions, enemy.partySize)
+		spawnAt(enemy.group, summon.Adds, positions, enemy.partySize, enemy.options)
 		Net.AreaRing:FireAllClients(Vector3.new(center.X, floorY, center.Z), summon.Spread, "Shout")
 	end)
+end
+
+---------------------------------------------------------------------------------------
+-- EXPERIMENT wave enemies: special moves (EnemyConfig Special)
+---------------------------------------------------------------------------------------
+
+-- Marks the enemy busy for `seconds` and starts the special's cooldown after that.
+local function beginSpecial(enemy: Enemy, special: SpecialSpec, seconds: number, t: number)
+	enemy.busyUntil = t + seconds
+	enemy.model:SetAttribute("BusyUntil", enemy.busyUntil) -- EXPERIMENTAL enemy parry reads it
+	enemy.specialReadyAt = t + seconds + special.Cooldown
+	stop(enemy)
+end
+
+-- A brief glowing strip (the Moss Golem's beam firing). Cosmetic.
+local function flashStrip(cframe: CFrame, size: Vector3, color: Color3)
+	playCosmetic("beamFlash", function()
+		local part = Instance.new("Part")
+		part.Name = "BeamFlash"
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Material = Enum.Material.Neon
+		part.Color = color
+		part.Transparency = 0.3
+		part.Size = size
+		part.CFrame = cframe
+		part.Parent = folder
+		task.delay(BEAM_FLASH_TIME, part.Destroy, part)
+	end)
+end
+
+-- Beam: a red strip towards the target (fixed when the glow starts), then everything
+-- inside it is hit. Red = dash i-frames don't help: walk out.
+local function startBeam(enemy: Enemy, special: SpecialSpec, target: Target, t: number)
+	local length = special.Length or 0
+	local width = special.Width or 0
+	local start = enemy.root.Position
+	local direction = flat(target.root.Position - start)
+	if direction.Magnitude < 1e-3 or length <= 0 then
+		return
+	end
+	direction = direction.Unit
+	beginSpecial(enemy, special, special.Windup, t)
+	face(enemy, target.root.Position)
+	local middle = start + direction * (length / 2)
+	local floorMiddle = Vector3.new(middle.X, groundY(start), middle.Z)
+	local strip = CFrame.lookAt(floorMiddle, floorMiddle + direction)
+	telegraph(enemy, "Blast", special.Windup)
+	redMarker("Strip", strip, Vector3.new(width, 0, length), special.Windup)
+
+	local token = enemy.token
+	task.delay(special.Windup, function()
+		if not isCurrent(enemy, token) then
+			return
+		end
+		for _, victim in targetsWithin(middle, length / 2 + width) do
+			local p = victim.root.Position
+			if BossRules.inPath(p.X, p.Z, start.X, start.Z, direction.X, direction.Z, length, width / 2) then
+				hurt(victim, special.Damage or 0, false)
+				hitEffect(enemy, victim, EnemyConfig.HitSound)
+			end
+		end
+		-- The beam itself, at chest height along the strip.
+		local beamMiddle = Vector3.new(middle.X, start.Y, middle.Z)
+		flashStrip(CFrame.lookAt(beamMiddle, beamMiddle + direction), Vector3.new(1.5, 1.5, length), BEAM_COLOR)
+	end)
+end
+
+-- Blink: vanishes, reappears behind its target, then attacks (the attack's own white
+-- glow is your window to turn and shoot, or dash away).
+local function startBlink(enemy: Enemy, special: SpecialSpec, target: Target, t: number)
+	beginSpecial(enemy, special, special.Windup, t)
+	telegraph(enemy, "Dash", special.Windup)
+	local token = enemy.token
+	task.delay(special.Windup, function()
+		if not isCurrent(enemy, token) or not targetAlive(target) then
+			return
+		end
+		local from = enemy.root.Position
+		-- Behind = the target's back (its look direction reversed), on the floor there.
+		local behind = target.root.CFrame:PointToWorldSpace(Vector3.new(0, 0, special.BehindDistance or 0))
+		local spot = Vector3.new(behind.X, groundY(behind) + enemy.standHeight, behind.Z)
+		local facing = Vector3.new(target.root.Position.X, spot.Y, target.root.Position.Z)
+		Motion.cancel(enemy.root)
+		enemy.model:PivotTo(CFrame.lookAt(spot, facing))
+		enemy.root.AssemblyLinearVelocity = Vector3.zero
+		Net.AreaRing:FireAllClients(from, 3, "Shout") -- a puff where it was...
+		Net.AreaRing:FireAllClients(spot, 3, "Shout") -- ...and where it lands
+		startAttack(enemy, target, now())
+	end)
+end
+
+-- Burrow: digs in (gone from the world: no bullets, pets or lock-on reach it), then a
+-- red circle appears under its target and it bursts out there.
+local function startBurrow(enemy: Enemy, special: SpecialSpec, target: Target, t: number)
+	local travel = special.Travel or 0
+	local warnTime = special.Warn or 0
+	local radius = special.Radius or 0
+	beginSpecial(enemy, special, special.Windup + travel + warnTime, t)
+	telegraph(enemy, "Dash", special.Windup)
+	local token = enemy.token
+	task.delay(special.Windup, function()
+		if not isCurrent(enemy, token) then
+			return
+		end
+		local dugAt = enemy.root.Position
+		Net.AreaRing:FireAllClients(Vector3.new(dugAt.X, groundY(dugAt), dugAt.Z), 4, "Blast")
+		-- Untargetable: no Enemy tag (pets, bullets and lock-on all look for it) and parked
+		-- deep under the floor, anchored so it doesn't fall forever.
+		CollectionService:RemoveTag(enemy.model, Tags.Enemy)
+		Motion.cancel(enemy.root)
+		enemy.root.Anchored = true
+		enemy.model:PivotTo(enemy.root.CFrame - Vector3.new(0, BURROW_DEPTH, 0))
+		task.delay(travel, function()
+			if not isCurrent(enemy, token) then
+				return
+			end
+			-- The red circle goes where the target is NOW; it stays put while it glows.
+			local aim = if targetAlive(target) then target.root.Position else dugAt
+			local floor = Vector3.new(aim.X, groundY(aim), aim.Z)
+			redMarker("Disc", CFrame.new(floor), Vector3.new(radius * 2, 0, radius * 2), warnTime)
+			task.delay(warnTime, function()
+				if not isCurrent(enemy, token) then
+					return
+				end
+				enemy.model:PivotTo(CFrame.new(floor + Vector3.new(0, enemy.standHeight, 0)))
+				enemy.root.Anchored = false
+				CollectionService:AddTag(enemy.model, Tags.Enemy)
+				for _, victim in targetsWithin(floor, radius) do
+					hurt(victim, special.Damage or 0, false) -- red: i-frames don't help
+				end
+				Net.AreaRing:FireAllClients(floor, radius, "Blast")
+				Net.HitEffect:FireAllClients(floor, EnemyConfig.HitSound)
+			end)
+		end)
+	end)
+end
+
+-- Other living enemies within `radius` (flat) of `position`, not counting `except`.
+local function enemiesWithin(position: Vector3, radius: number, except: Enemy): { Enemy }
+	local found: { Enemy } = {}
+	for _, other in enemies do
+		if other ~= except and other.alive and flatDistance(other.root.Position, position) <= radius then
+			table.insert(found, other)
+		end
+	end
+	return found
+end
+
+-- Allies the Shield would help: in range and without a shield right now.
+local function unshieldedAllies(enemy: Enemy, special: SpecialSpec): { Enemy }
+	local found: { Enemy } = {}
+	for _, other in enemiesWithin(enemy.root.Position, special.Radius or 0, enemy) do
+		local shield = other.model:GetAttribute("Shield")
+		if not (typeof(shield) == "number" and shield > 0) then
+			table.insert(found, other)
+		end
+	end
+	return found
+end
+
+-- Shield: every unshielded ally around it gets a shield (the same blue bar a Shielded
+-- elite has; DamageService takes hits off the shield first).
+local function startShield(enemy: Enemy, special: SpecialSpec, t: number)
+	beginSpecial(enemy, special, special.Windup, t)
+	telegraph(enemy, "Shout", special.Windup)
+	local token = enemy.token
+	task.delay(special.Windup, function()
+		if not isCurrent(enemy, token) then
+			return
+		end
+		for _, other in unshieldedAllies(enemy, special) do
+			local amount = math.floor(other.humanoid.MaxHealth * (special.Amount or 0))
+			other.model:SetAttribute("Shield", amount)
+			other.model:SetAttribute("ShieldMax", amount)
+		end
+		Net.AreaRing:FireAllClients(enemy.root.Position, special.Radius or 0, "Shield")
+	end)
+end
+
+-- How many adds this enemy summoned are still alive.
+local function addsAlive(enemy: Enemy): number
+	local count = 0
+	for _, other in enemies do
+		if other.alive and other.owner == enemy.model then
+			count += 1
+		end
+	end
+	return count
+end
+
+-- Summon: calls its Adds in a circle around itself, into its own group (so the wave
+-- only ends once they're dead too).
+local function startSummonAdds(enemy: Enemy, special: SpecialSpec, t: number)
+	local adds = special.Adds or {}
+	beginSpecial(enemy, special, special.Windup, t)
+	telegraph(enemy, "Shout", special.Windup)
+	local token = enemy.token
+	task.delay(special.Windup, function()
+		if not isCurrent(enemy, token) then
+			return
+		end
+		local center = enemy.root.Position
+		local floorY = groundY(center)
+		local spread = special.Spread or 0
+		local positions: { Vector3 } = {}
+		for i = 1, #adds do
+			local angle = (i / #adds) * math.pi * 2
+			table.insert(
+				positions,
+				Vector3.new(center.X + math.cos(angle) * spread, floorY, center.Z + math.sin(angle) * spread)
+			)
+		end
+		local options = table.clone(enemy.options)
+		options.owner = enemy.model
+		spawnAt(enemy.group, adds, positions, enemy.partySize, options)
+		Net.AreaRing:FireAllClients(Vector3.new(center.X, floorY, center.Z), spread, "Shout")
+	end)
+end
+
+-- Is the special worth using right now (beyond range and cooldown)?
+local function specialWanted(enemy: Enemy, special: SpecialSpec): boolean
+	if special.Kind == "Shield" then
+		return #unshieldedAllies(enemy, special) > 0
+	elseif special.Kind == "Summon" then
+		return addsAlive(enemy) < (special.MaxAdds or 0)
+	end
+	return true
+end
+
+local function startSpecial(enemy: Enemy, special: SpecialSpec, target: Target, t: number)
+	if special.Kind == "Beam" then
+		startBeam(enemy, special, target, t)
+	elseif special.Kind == "Blink" then
+		startBlink(enemy, special, target, t)
+	elseif special.Kind == "Burrow" then
+		startBurrow(enemy, special, target, t)
+	elseif special.Kind == "Shield" then
+		startShield(enemy, special, t)
+	elseif special.Kind == "Summon" then
+		startSummonAdds(enemy, special, t)
+	end
 end
 
 local function thinkBoss(enemy: Enemy, boss: BossSpec, t: number)
 	local def = enemy.def
 	local position = enemy.root.Position
-	local target = closestTarget(position, def.AggroRange)
+	local target = closestTarget(position, enemy.aggroRange, enemy.petPenalty)
 	-- Adds alive = everything in its group but itself.
 	local adds = EnemyService.aliveCount(enemy.group) - 1
 
@@ -723,9 +1080,10 @@ local function think(enemy: Enemy, t: number)
 		return
 	end
 	local position = enemy.root.Position
-	local target = closestTarget(position, def.AggroRange)
+	local target = closestTarget(position, enemy.aggroRange, enemy.petPenalty)
 	local shout = def.Shout
 	local dash = def.Dash
+	local special = def.Special
 
 	local action = EnemyRules.decide({
 		distance = if target then flatDistance(target.root.Position, position) else nil,
@@ -739,6 +1097,11 @@ local function think(enemy: Enemy, t: number)
 		dashMax = if dash then dash.MaxRange else nil,
 		-- Only counted when the shout is ready (it's a few lookups per think otherwise).
 		petsInShout = if shout and t >= enemy.shoutReadyAt then #petsWithin(position, shout.Radius) else 0,
+		specialReadyAt = if special then enemy.specialReadyAt else nil,
+		specialMin = if special then special.MinRange else nil,
+		specialMax = if special then special.MaxRange else nil,
+		-- Only checked when the cooldown is over (it loops over enemies otherwise).
+		specialWanted = if special and t >= enemy.specialReadyAt then specialWanted(enemy, special) else nil,
 	})
 
 	if action == "Idle" or not target then
@@ -759,6 +1122,8 @@ local function think(enemy: Enemy, t: number)
 		startDash(enemy, target, t)
 	elseif action == "Shout" then
 		startShout(enemy, t)
+	elseif action == "Special" and special then
+		startSpecial(enemy, special, target, t)
 	end
 end
 
@@ -772,7 +1137,9 @@ local function animateMovement(enemy: Enemy, t: number): ...any
 	end
 	local velocity = enemy.root.AssemblyLinearVelocity
 	local speed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
-	local moving = speed > MOVING_SPEED and t >= enemy.busyUntil
+	local look = enemy.def.Look
+	local flying = look ~= nil and look.Hover ~= nil -- flyers don't walk in the air
+	local moving = speed > MOVING_SPEED and t >= enemy.busyUntil and not flying
 	if moving ~= enemy.moving then
 		enemy.moving = moving
 		if moving then
@@ -791,8 +1158,43 @@ end
 
 local warnedLocomotion = false -- warn once, not 60 times a second
 
-local function update()
+-- Flies every thorn forward; a thorn hits the first player or pet it reaches (dash
+-- i-frames dodge it) and is gone after MaxDistance.
+local function updateThorns(dt: number)
+	for i = #thorns, 1, -1 do
+		local thorn = thorns[i]
+		local part = thorn.part
+		if not part.Parent then
+			table.remove(thorns, i) -- shot down (shootProjectile) or cleared
+			continue
+		end
+		local step = thorn.direction * thorn.speed * dt
+		local position = part.Position + step
+		part.CFrame = CFrame.lookAt(position, position + thorn.direction)
+		thorn.travelled += step.Magnitude
+		local victim: Target? = nil
+		for _, candidate in targetsWithin(position, thorn.hitRadius) do
+			if math.abs(candidate.root.Position.Y - position.Y) <= thorn.hitRadius * 2 then
+				victim = candidate
+				break
+			end
+		end
+		if victim then
+			if hurt(victim, thorn.damage, nil, position, nil) then
+				Net.HitEffect:FireAllClients(position, RANGED_HIT_SOUND)
+			end
+			part:Destroy()
+			table.remove(thorns, i)
+		elseif thorn.travelled >= thorn.maxDistance then
+			part:Destroy()
+			table.remove(thorns, i)
+		end
+	end
+end
+
+local function update(dt: number)
 	local t = now()
+	updateThorns(dt)
 	for _, enemy in enemies do
 		if not enemy.alive then
 			continue
@@ -868,10 +1270,14 @@ local function swiftDef(def: EnemyDef): EnemyDef
 	return copy
 end
 
--- Every living player and pet within `radius` (flat) of `position`.
+-- Every living player (not spectating) and not-stowed pet within `radius` (flat) of
+-- `position`.
 function targetsWithin(position: Vector3, radius: number): { Target }
 	local found: { Target } = {}
 	for _, player in Players:GetPlayers() do
+		if isSpectating(player) then
+			continue
+		end
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -894,11 +1300,11 @@ end
 -- for a perfect dodge) and pets around where it fell.
 local function volatileBlast(enemy: Enemy)
 	local settings = ExperimentConfig.Elites.Volatile
-	local gen = generation
+	local gen = groupGeneration(enemy.group)
 	local fallback = enemy.root.Position
 	telegraph(enemy, "Blast", settings.FuseTime)
 	task.delay(settings.FuseTime, function()
-		if gen ~= generation then
+		if gen ~= groupGeneration(enemy.group) then
 			return -- the run ended meanwhile
 		end
 		local position = if enemy.root.Parent then enemy.root.Position else fallback
@@ -911,7 +1317,14 @@ local function volatileBlast(enemy: Enemy)
 end
 
 -- Builds one enemy of type `id` at `position`. Yields (building a rig loads its parts).
-local function spawnOne(group: string, id: string, position: Vector3, partySize: number, gen: number)
+local function spawnOne(
+	group: string,
+	id: string,
+	position: Vector3,
+	partySize: number,
+	options: SpawnOptions,
+	gen: number
+)
 	local baseDef = EnemyConfig.Enemies[id] :: EnemyDef?
 	if not baseDef then
 		warn(`[EnemyService] unknown enemy type "{id}"`)
@@ -930,13 +1343,14 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 	description.RightArmColor = def.Color
 	description.LeftLegColor = def.Color
 	description.RightLegColor = def.Color
+	local look = def.Look
 	description.HeightScale = scale
-	description.WidthScale = scale
+	description.WidthScale = scale * (if look and look.WidthScale then look.WidthScale else 1)
 	description.DepthScale = scale
 	description.HeadScale = scale
 	local model = Players:CreateHumanoidModelFromDescription(description, Enum.HumanoidRigType.R15)
 
-	if gen ~= generation then
+	if gen ~= groupGeneration(group) then
 		model:Destroy() -- the run ended while this one was being built
 		return
 	end
@@ -955,6 +1369,9 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 	local maxHealth = EnemyRules.scaledHealth(def.MaxHealth, partySize, EnemyConfig.HealthPerExtraPlayer)
 	if elite then
 		maxHealth = math.floor(maxHealth * eliteSettings.HealthMultiplier)
+	end
+	if options.healthMultiplier then
+		maxHealth = math.floor(maxHealth * options.healthMultiplier) -- wave arena scaling
 	end
 	local boss = def.Boss
 	if boss then
@@ -991,13 +1408,82 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 	end
 
 	local bodyScale = if boss then scale * boss.ModelScale else scale
+	-- EXPERIMENT wave enemies: hover, wings, crystal, glow (built before it enters the
+	-- world, like the elite marker, so clients see it from the first frame).
+	local hover = if look and look.Hover then look.Hover else 0
+	if look then
+		playCosmetic("enemyLook", function()
+			local upperTorso = model:FindFirstChild("UpperTorso")
+			if not (upperTorso and upperTorso:IsA("BasePart")) then
+				return
+			end
+			if look.Wings then
+				-- Two flat panels hinged at the back; EffectsController flaps the joints.
+				local span = 2.4 * scale
+				for i, wingName in WING_NAMES do
+					local side = if i == 1 then -1 else 1
+					local wing = Instance.new("Part")
+					wing.Name = wingName
+					wing.Size = Vector3.new(span, 1.3 * scale, 0.15)
+					wing.Color = def.Color:Lerp(Color3.new(1, 1, 1), 0.35)
+					wing.Transparency = WING_TRANSPARENCY
+					wing.Material = Enum.Material.SmoothPlastic
+					wing.CanCollide = false
+					wing.Massless = true
+					local joint = Instance.new("Motor6D")
+					joint.Name = wingName .. "Joint"
+					joint.Part0 = upperTorso
+					joint.Part1 = wing
+					joint.C0 = CFrame.new(side * 0.25 * scale, 0.35 * scale, upperTorso.Size.Z / 2)
+					joint.C1 = CFrame.new(-side * span / 2, 0, 0) -- hinge on the wing's inner edge
+					wing.CFrame = upperTorso.CFrame * joint.C0 * joint.C1:Inverse()
+					wing.Parent = model
+					joint.Parent = wing
+				end
+				model:SetAttribute("Wings", true)
+			end
+			if look.Crystal then
+				local crystal = Instance.new("Part")
+				crystal.Name = "Crystal"
+				crystal.Size = Vector3.new(0.8, 1.3, 0.8) * scale
+				crystal.Color = CRYSTAL_COLOR
+				crystal.Material = Enum.Material.Neon
+				crystal.CanCollide = false
+				crystal.Massless = true
+				crystal.CFrame = upperTorso.CFrame
+					* CFrame.new(0, 0.2 * scale, upperTorso.Size.Z / 2 + 0.3 * scale)
+					* CFrame.Angles(0, math.rad(45), math.rad(20))
+				crystal:SetAttribute("WeakPoint", true) -- GunService counts it as a headshot
+				local weld = Instance.new("WeldConstraint")
+				weld.Part0 = upperTorso
+				weld.Part1 = crystal
+				weld.Parent = crystal
+				crystal.Parent = model
+			end
+			if look.Light then
+				local light = Instance.new("PointLight")
+				light.Color = look.Light
+				light.Range = LOOK_LIGHT_RANGE
+				light.Brightness = LOOK_LIGHT_BRIGHTNESS
+				light.Parent = root
+			end
+		end)
+	end
+	local standHeight = SPAWN_HEIGHT * bodyScale + hover
 	local offset = Vector3.new(
 		random:NextNumber(-SPAWN_SPREAD, SPAWN_SPREAD),
-		SPAWN_HEIGHT * bodyScale,
+		standHeight,
 		random:NextNumber(-SPAWN_SPREAD, SPAWN_SPREAD)
 	)
 	model:PivotTo(CFrame.new(position + offset))
 	model.Parent = folder
+	if hover > 0 then
+		-- A flyer is a Humanoid standing on very long "legs". Set AFTER it's in the world
+		-- with automatic scaling off: Roblox recalculates HipHeight from the body scale
+		-- and overwrote an earlier change (playtest 2026-12-06).
+		humanoid.AutomaticScalingEnabled = false
+		humanoid.HipHeight += hover
+	end
 	-- The server simulates enemies, so a nearby player's machine can't move them.
 	root:SetNetworkOwner(nil)
 	CollectionService:AddTag(model, Tags.Enemy)
@@ -1021,12 +1507,18 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 		summonReadyAt = t + EnemyConfig.SpawnGrace,
 		enraged = false,
 		partySize = partySize,
+		options = options,
+		aggroRange = if options.aggroRange then options.aggroRange else def.AggroRange,
+		petPenalty = if options.petPenalty then options.petPenalty else EnemyConfig.PetTargetPenalty,
 		token = 0,
 		walkTrack = nil,
 		idleTrack = nil,
 		moving = false,
 		staggered = false,
 		elite = elite,
+		specialReadyAt = t + EnemyConfig.SpawnGrace,
+		owner = options.owner,
+		standHeight = standHeight,
 	}
 	enemies[model] = enemy
 
@@ -1046,8 +1538,28 @@ local function spawnOne(group: string, id: string, position: Vector3, partySize:
 	end
 
 	humanoid.Died:Connect(function()
+		local split = enemy.def.SplitInto
 		if enemy.alive then
-			defeated += 1 -- only a real kill; clearAll() already marked its enemies dead
+			-- Only a real kill; clearGroups() already marked its enemies dead.
+			defeatedByGroup[group] = (defeatedByGroup[group] or 0) + 1
+			-- EXPERIMENT: a Bloat Tick bursts into smaller ones, in its own group (so the
+			-- wave isn't over yet). spawnAt counts them as alive straight away.
+			if split and gen == groupGeneration(group) then
+				local center = root.Position
+				local floorY = groundY(center)
+				local positions: { Vector3 } = {}
+				for i = 1, split.Count do
+					local angle = (i / split.Count) * math.pi * 2
+					table.insert(
+						positions,
+						Vector3.new(center.X + math.cos(angle) * 2, floorY, center.Z + math.sin(angle) * 2)
+					)
+				end
+				local ids = table.create(split.Count, split.Id)
+				local childOptions = table.clone(options)
+				childOptions.owner = nil
+				spawnAt(group, ids, positions, partySize, childOptions)
+			end
 		end
 		enemy.alive = false
 		enemy.token += 1 -- cancels a wind-up in progress
@@ -1067,7 +1579,13 @@ end
 -- Spawns one enemy per entry of `typeIds` (EnemyConfig.Enemies keys) under `group`,
 -- cycling through the `spawnPoints` markers. Health is scaled for `partySize` players.
 -- Returns at once; the enemies appear over the next moment (they count as alive already).
-function EnemyService.spawnGroup(group: string, typeIds: { string }, spawnPoints: { BasePart }, partySize: number)
+function EnemyService.spawnGroup(
+	group: string,
+	typeIds: { string },
+	spawnPoints: { BasePart },
+	partySize: number,
+	options: SpawnOptions?
+)
 	if #spawnPoints == 0 then
 		warn(`[EnemyService] no spawn points for group {group}`)
 		return
@@ -1076,15 +1594,15 @@ function EnemyService.spawnGroup(group: string, typeIds: { string }, spawnPoints
 	for _, point in spawnPoints do
 		table.insert(positions, point.Position)
 	end
-	spawnAt(group, typeIds, positions, partySize)
+	spawnAt(group, typeIds, positions, partySize, options or {})
 end
 
 -- Same, from plain positions (floor level). Also used by the boss's Summon.
-function spawnAt(group: string, typeIds: { string }, positions: { Vector3 }, partySize: number)
+function spawnAt(group: string, typeIds: { string }, positions: { Vector3 }, partySize: number, options: SpawnOptions)
 	if #positions == 0 then
 		return
 	end
-	local gen = generation
+	local gen = groupGeneration(group)
 	pending[group] = (pending[group] or 0) + #typeIds
 	for i, id in typeIds do
 		local position = positions[(i - 1) % #positions + 1]
@@ -1092,19 +1610,31 @@ function spawnAt(group: string, typeIds: { string }, positions: { Vector3 }, par
 			-- Wrapped so pcall sees a `() -> ...any` function (spawnOne returns nothing,
 			-- which the type checker won't unpack into `ok, err`).
 			local function run(): ...any
-				spawnOne(group, id, position, partySize, gen)
+				spawnOne(group, id, position, partySize, options, gen)
 				return
 			end
 			local ok, err = pcall(run)
 			if not ok then
 				warn(`[EnemyService] spawning {id} failed: {err}`)
 			end
-			-- Only if no clearAll() happened meanwhile (it already reset the count).
-			if gen == generation then
+			-- Only if the group wasn't cleared meanwhile (that already reset the count).
+			if gen == groupGeneration(group) then
 				pending[group] -= 1
 			end
 		end)
 	end
+end
+
+-- Public form of spawnAt, for callers that pick their own floor positions (the wave
+-- arena picks markers away from players). Positions are cycled like spawnGroup's.
+function EnemyService.spawnAtPositions(
+	group: string,
+	typeIds: { string },
+	positions: { Vector3 },
+	partySize: number,
+	options: SpawnOptions?
+)
+	spawnAt(group, typeIds, positions, partySize, options or {})
 end
 
 -- Living enemies in `group`, plus ones still being built.
@@ -1118,22 +1648,76 @@ function EnemyService.aliveCount(group: string): number
 	return count
 end
 
--- Enemies killed since the last clearAll(), i.e. in the current run.
-function EnemyService.defeatedCount(): number
-	return defeated
+local function hasPrefix(group: string, prefix: string): boolean
+	return string.sub(group, 1, #prefix) == prefix
 end
 
--- Removes every enemy at once (a run ended or failed).
-function EnemyService.clearAll()
-	generation += 1
-	defeated = 0
-	table.clear(pending)
-	for model, enemy in enemies do
-		enemy.alive = false
-		enemy.token += 1
-		model:Destroy()
+-- Enemies killed in every group whose name starts with `prefix` since those groups were
+-- last cleared, i.e. in the current run ("Room" = the dungeon, "Wave" = the arena).
+function EnemyService.defeatedCount(prefix: string): number
+	local total = 0
+	for group, count in defeatedByGroup do
+		if hasPrefix(group, prefix) then
+			total += count
+		end
 	end
-	table.clear(enemies)
+	return total
+end
+
+-- Removes every enemy in the groups whose name starts with `prefix` (a run ended or
+-- failed), forgets their kill counts, and throws away ones still being built.
+-- Other groups (another mode's run) are untouched.
+function EnemyService.clearGroups(prefix: string)
+	-- Every group name we know of, from any table, so in-flight spawns are caught too.
+	local groups: { [string]: boolean } = {}
+	for group in pending do
+		groups[group] = true
+	end
+	for group in defeatedByGroup do
+		groups[group] = true
+	end
+	for _, enemy in enemies do
+		groups[enemy.group] = true
+	end
+	for group in groups do
+		if hasPrefix(group, prefix) then
+			generations[group] = groupGeneration(group) + 1
+			pending[group] = nil
+			defeatedByGroup[group] = nil
+		end
+	end
+	-- Thorns still flying belong to the run that just ended (only wave enemies spit them).
+	for _, thorn in thorns do
+		thorn.part:Destroy()
+	end
+	table.clear(thorns)
+	for model, enemy in enemies do
+		if hasPrefix(enemy.group, prefix) then
+			enemy.alive = false
+			enemy.token += 1
+			enemies[model] = nil -- removing the current key while iterating is allowed in Luau
+			model:Destroy()
+		end
+	end
+end
+
+-- EXPERIMENT: a bullet from `origin` along `direction` (unit) for `length` studs shoots
+-- down the first thorn it passes close to. Returns true if it hit one. Called by
+-- GunService for every shot.
+function EnemyService.shootProjectile(origin: Vector3, direction: Vector3, length: number): boolean
+	if #thorns == 0 or length <= 0 then
+		return false
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { thornsFolder }
+	local hit = Workspace:Spherecast(origin, THORN_SIZE.X, direction * length, params)
+	if hit then
+		Net.HitEffect:FireAllClients(hit.Position, RANGED_HIT_SOUND)
+		hit.Instance:Destroy() -- updateThorns forgets it next frame
+		return true
+	end
+	return false
 end
 
 function EnemyService.init()
@@ -1141,6 +1725,10 @@ function EnemyService.init()
 	f.Name = ENEMIES_FOLDER_NAME
 	f.Parent = Workspace
 	folder = f
+	local t = Instance.new("Folder")
+	t.Name = THORNS_FOLDER_NAME
+	t.Parent = f
+	thornsFolder = t
 	-- A charging boss passes through players (but still hits walls and the floor).
 	if not PhysicsService:IsCollisionGroupRegistered(CHARGING_GROUP) then
 		PhysicsService:RegisterCollisionGroup(CHARGING_GROUP)

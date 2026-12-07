@@ -23,6 +23,15 @@ local NetConfig = {
 		-- Only the PRESS is limited; a release always counts (like sprint). EXPERIMENTAL.
 		RequestBlock = { Burst = 6, PerSecond = 4 }, -- ReblockDelay allows ~2 blocks a second
 		RequestHeavy = { Burst = 3, PerSecond = 2 }, -- 3 s cooldown anyway
+		-- EXPERIMENT wave arena. The rifle fires 8/s, and fire-rate perks stack (3 picks
+		-- of Hair Trigger + Bullet Storm is ~16/s), so this sits well above that.
+		RequestFire = { Burst = 30, PerSecond = 25 },
+		RequestReload = { Burst = 3, PerSecond = 2 },
+		RequestPickPerk = { Burst = 3, PerSecond = 2 },
+		RequestRevivePet = { Burst = 4, PerSecond = 2 },
+		RequestRecallPets = { Burst = 3, PerSecond = 2 }, -- 5 s cooldown anyway
+		RequestBuyItem = { Burst = 5, PerSecond = 3 }, -- shop clicks
+		RequestShopReady = { Burst = 3, PerSecond = 1 },
 	},
 }
 

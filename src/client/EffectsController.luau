@@ -16,15 +16,21 @@
 	one is ignored, never an error.
 
 	Adapted from the combat-game project (block/parry/posture looks removed).
+
+	EXPERIMENT wave enemies (2026-12-06): flaps the wings of every enemy that has them
+	(EnemyService builds the wings and their joints; attribute "Wings" = true).
 ]]
 
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Net = require(Shared:WaitForChild("Net"))
+local Tags = require(Shared:WaitForChild("Tags"))
 local EffectsConfig = require(Shared:WaitForChild("Config"):WaitForChild("EffectsConfig"))
 local ExperimentConfig = require(Shared:WaitForChild("Config"):WaitForChild("ExperimentConfig"))
 
@@ -44,9 +50,15 @@ local MAX_SOUND_SECONDS = 0.6 -- long sound files are cut off after this
 local SOUND_MAX_DISTANCE = 120
 local BOLT_COLOR = Color3.fromRGB(150, 220, 255) -- pet bolts
 local ENEMY_BOLT_COLOR = Color3.fromRGB(200, 80, 255) -- Hex Caster bolts
+-- Wing flapping (EXPERIMENT wave flyers).
+local WING_JOINTS = { "WingLJoint", "WingRJoint" } -- left, right (EnemyService names)
+local WING_FLAPS_PER_SECOND = 3
+local WING_FLAP_ANGLE = math.rad(40) -- up and down from the resting angle
+local WING_REST_ANGLE = math.rad(15) -- wings sit a bit raised
 local RING_COLORS: { [string]: Color3 } = {
 	Shout = Color3.fromRGB(255, 220, 60),
 	Blast = Color3.fromRGB(255, 70, 30),
+	Shield = Color3.fromRGB(120, 190, 255), -- a Glowmoth shielding its allies (EXPERIMENT)
 	-- EXPERIMENTAL block / heavy (ExperimentConfig)
 	Parry = Color3.fromRGB(240, 250, 255),
 	Block = Color3.fromRGB(120, 170, 255),
@@ -334,7 +346,50 @@ local function watchHealth(character: Model)
 	end)
 end
 
+-- Flaps every winged enemy's wings. Each client does this itself (a joint's Transform
+-- never replicates, and sending 60 updates a second per flyer would be wasteful). The
+-- server never sees the flap; it's purely a look. Each enemy flaps at its own phase.
+local flapPhases: { [Instance]: number } = setmetatable({}, { __mode = "k" }) :: any
+local flapRandom = Random.new()
+
+local function flapWings(): ...any
+	local t = os.clock()
+	for _, enemy in CollectionService:GetTagged(Tags.Enemy) do
+		if enemy:GetAttribute("Wings") ~= true then
+			continue
+		end
+		-- A random phase per enemy (picked once), so a flock doesn't flap in lockstep.
+		-- Weak keys: a removed enemy's entry goes away by itself.
+		local phase = flapPhases[enemy]
+		if not phase then
+			phase = flapRandom:NextNumber()
+			flapPhases[enemy] = phase
+		end
+		local angle = WING_REST_ANGLE + math.sin((t * WING_FLAPS_PER_SECOND + phase) * math.pi * 2) * WING_FLAP_ANGLE
+		for i, jointName in WING_JOINTS do
+			local wing = enemy:FindFirstChild(if i == 1 then "WingL" else "WingR")
+			local joint = wing and wing:FindFirstChild(jointName)
+			if joint and joint:IsA("Motor6D") then
+				-- Roll around the body's forward axis: the left wing turns one way, the
+				-- right the other, so both tips rise together.
+				local side = if i == 1 then -1 else 1
+				joint.Transform = CFrame.Angles(0, 0, side * angle)
+			end
+		end
+	end
+end
+
+local flapWarned = false
+
 function EffectsController.init()
+	RunService.PreSimulation:Connect(function()
+		local ok, err = pcall(flapWings)
+		if not ok and not flapWarned then
+			flapWarned = true
+			warn(`[cosmetic:flapWings] {err}`)
+		end
+	end)
+
 	Net.PetShot.OnClientEvent:Connect(function(from: unknown, to: unknown)
 		if typeof(from) == "Vector3" and typeof(to) == "Vector3" then
 			protect("petShot", function()

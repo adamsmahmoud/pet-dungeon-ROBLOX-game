@@ -73,6 +73,16 @@ local Net = {
 	-- EXPERIMENTAL (ExperimentConfig.Block / HeavyAttack):
 	RequestBlock = remote("RequestBlock"), -- (held: boolean) started / stopped blocking
 	RequestHeavy = remote("RequestHeavy"), -- (held: boolean) started charging / let go to swing
+	-- EXPERIMENT: wave arena + rifle (WaveConfig / GunConfig):
+	-- (origin: Vector3, direction: Vector3) I fired: my camera's position and the bullet's
+	-- direction (spread already applied). The server checks it and finds what it hits.
+	RequestFire = remote("RequestFire"),
+	RequestReload = remote("RequestReload"), -- () reload my rifle
+	RequestPickPerk = remote("RequestPickPerk"), -- (index: number) I picked card 1-3 of my perk offer
+	RequestRevivePet = remote("RequestRevivePet"), -- (uid: string) spend gold to revive this fallen pet
+	RequestRecallPets = remote("RequestRecallPets"), -- () G: stow my pets / send them out again
+	RequestBuyItem = remote("RequestBuyItem"), -- (itemId: string) buy this at the shop stall
+	RequestShopReady = remote("RequestShopReady"), -- () I'm done shopping: start the next wave sooner
 
 	-- Server -> client
 	ActionRejected = remote("ActionRejected"), -- (kind: string) the server refused an action the client predicted
@@ -98,6 +108,21 @@ local Net = {
 	-- (skillId: string, points: { Vector3 }, radius: number) a pet used its skill: draw a
 	-- bolt through the points (pet first) and, if radius > 0, a burst ring at the last one
 	PetSkillFx = unreliable("PetSkillFx"),
+	-- EXPERIMENT: wave arena + rifle.
+	-- (shooter: Player, from: Vector3, to: Vector3) a bullet's tracer, to everyone (the
+	-- shooter skips their own: they drew it the moment they clicked)
+	GunShot = unreliable("GunShot"),
+	GunHit = unreliable("GunHit"), -- (kind: "Hit" | "Head" | "Kill") YOUR bullet landed: hitmarker
+	-- (ammo: number, reloadingUntil: number) the server's view of your rifle; the client
+	-- snaps its prediction to it (after a reload starts, or a refused shot)
+	GunState = remote("GunState"),
+	-- ({ Phase, Wave, EnemiesLeft, Gold, PhaseEndsAt, DeadPets = { { Uid, Name } },
+	-- ReviveCost, Stowed, RecallReadyAt, Down, ShopPrices = { [itemId]: price, -1 = sold
+	-- out }, Ready, ReadyCount, PartySize } | nil) your arena run's state; nil = you left it
+	WaveState = remote("WaveState"),
+	-- (offer: { string }?, endsAt: number) pick one of these perk ids before endsAt;
+	-- nil offer = the pick is over (close the cards)
+	PerkOffer = remote("PerkOffer"),
 }
 
 if IS_SERVER then

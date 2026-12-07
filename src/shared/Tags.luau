@@ -16,6 +16,12 @@ local Tags = {
 	-- A spawned pet Model (server-made). Enemies use it to find pets to attack; the client
 	-- uses it to draw each pet's name and health bar.
 	Pet = "Pet",
+
+	-- Not tags but ATTRIBUTE names (values stored on an Instance that replicate to
+	-- clients), kept here for the same reason: both sides must spell them the same.
+	-- Set by WaveService on the Player (EXPERIMENT wave arena):
+	InArena = "InArena", -- true while in a wave run: gun instead of melee, no lock-on
+	Spectating = "Spectating", -- true while downed: watching a teammate until next wave
 }
 
 return Tags

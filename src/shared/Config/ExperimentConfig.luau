@@ -38,6 +38,12 @@ export type PetSkillDef = {
 	Radius: number, -- > 0: also hits every enemy this close to the target
 	ChainCount: number, -- > 0: then jumps to this many more enemies
 	ChainRange: number, -- studs between one chained enemy and the next
+	-- Auto-cast (wave arena, 2026-12-06): the pet uses the skill BY ITSELF when it's ready.
+	--   "BestCluster" aims at the enemy (in Range of the pet) with the most enemies within
+	--                 Radius of it, and only fires if that catches AutoMinTargets or more
+	--   "MostHealth"  aims at the enemy in Range with the most health left
+	AutoTarget: "BestCluster" | "MostHealth",
+	AutoMinTargets: number,
 	Icon: string, -- its HUD button picture: an IconConfig.Images key
 }
 
@@ -126,6 +132,9 @@ local ExperimentConfig = {
 	-- else the enemy closest to you).
 	PetSkills = {
 		Enabled = true,
+		-- In the wave arena pets fire their skill by themselves (players were too busy
+		-- shooting to press the key). The key still works there, to fire one early.
+		AutoCastInArena = true,
 		Skills = {
 			-- Ember Pup lobs a fireball that bursts on its target, hitting everything near it.
 			EmberPup = {
@@ -137,6 +146,8 @@ local ExperimentConfig = {
 				Radius = 10, -- studs around the target
 				ChainCount = 0,
 				ChainRange = 0,
+				AutoTarget = "BestCluster",
+				AutoMinTargets = 3, -- waits for a crowd: a burst on one enemy wastes it
 				Icon = "Fire",
 			},
 			-- Sparkwing's bolt jumps from its target to the next-closest enemies.
@@ -149,6 +160,8 @@ local ExperimentConfig = {
 				Radius = 0,
 				ChainCount = 2, -- jumps to up to 2 more enemies...
 				ChainRange = 14, -- ...each within this many studs of the last one hit
+				AutoTarget = "MostHealth", -- starts the chain on the toughest enemy
+				AutoMinTargets = 1,
 				Icon = "Lightning",
 			},
 		} :: { [string]: PetSkillDef },

@@ -17,6 +17,10 @@
 	  StaggeredUntil          server time; staggered while now < this
 	  Shield, ShieldMax       Shielded elites only
 	EnemyService reads StaggeredUntil to stop the enemy's AI while it kneels.
+
+	Burning (wave arena, 2026-12-06): DamageService.ignite sets an enemy on fire (Ember
+	Pup's passive). Every tick is an ordinary pet hit through hitEnemy, so crits, numbers
+	and stagger all still apply. A burning enemy shows Roblox's built-in Fire effect.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -73,6 +77,21 @@ local function playCosmetic(label: string, fn: () -> ...any)
 		end
 	end)
 end
+
+-- Burn look (cosmetic).
+local FIRE_SIZE = 4
+local FIRE_HEAT = 6
+local FIRE_NAME = "Burning"
+
+-- One burning enemy.
+type Burn = {
+	damage: number, -- per tick
+	ticksLeft: number,
+	interval: number, -- seconds between ticks
+	nextTickAt: number, -- server time
+	fire: Fire?, -- the flames (cosmetic; nil until made, or if making them failed)
+}
+local burns: { [Model]: Burn } = {}
 
 local function numberAttribute(model: Model, name: string): number
 	local value = model:GetAttribute(name)
@@ -240,12 +259,87 @@ function DamageService.addStagger(model: Model, amount: number, attacker: Player
 	return broke
 end
 
--- Drains stagger bars that haven't been hit for a while.
+---------------------------------------------------------------------------------------
+-- Burning
+---------------------------------------------------------------------------------------
+
+local function stopBurn(model: Model)
+	local burn = burns[model]
+	burns[model] = nil
+	local fire = if burn then burn.fire else nil
+	if fire then
+		fire:Destroy()
+	end
+end
+
+-- Sets a living enemy on fire: `damagePerTick` every `interval` seconds for `duration`
+-- seconds. If it's already burning, the clock restarts (it doesn't stack) and the
+-- stronger of the two burns is kept.
+function DamageService.ignite(model: Model, damagePerTick: number, duration: number, interval: number)
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 or not CollectionService:HasTag(model, Tags.Enemy) then
+		return
+	end
+	if not (damagePerTick > 0 and duration > 0 and interval > 0) then
+		return -- also rejects NaN
+	end
+	local ticks = math.max(math.floor(duration / interval + 0.5), 1)
+	local existing = burns[model]
+	if existing then
+		existing.damage = math.max(existing.damage, damagePerTick)
+		existing.ticksLeft = ticks
+		existing.interval = interval
+		return
+	end
+	local burn: Burn = {
+		damage = damagePerTick,
+		ticksLeft = ticks,
+		interval = interval,
+		nextTickAt = now() + interval,
+		fire = nil,
+	}
+	burns[model] = burn
+	playCosmetic("burnFlames", function()
+		local root = model:FindFirstChild("HumanoidRootPart")
+		if root and burns[model] == burn then
+			local fire = Instance.new("Fire")
+			fire.Name = FIRE_NAME
+			fire.Size = FIRE_SIZE
+			fire.Heat = FIRE_HEAT
+			fire.Parent = root
+			burn.fire = fire
+		end
+	end)
+end
+
+-- Deals the burn ticks that are due. (Clearing a table entry while looping over the
+-- table is allowed in Luau; adding new ones is not, and nothing here adds.)
+local function updateBurns(t: number)
+	for model, burn in burns do
+		if t < burn.nextTickAt then
+			continue
+		end
+		local humanoid = model:FindFirstChildOfClass("Humanoid")
+		if not humanoid or humanoid.Health <= 0 or not model:IsDescendantOf(Workspace) then
+			stopBurn(model) -- died or despawned
+			continue
+		end
+		burn.ticksLeft -= 1
+		burn.nextTickAt += burn.interval
+		if burn.ticksLeft <= 0 then
+			stopBurn(model) -- before the hit, so a kill below doesn't find it again
+		end
+		DamageService.hitEnemy(model, burn.damage, "Pet")
+	end
+end
+
+-- Drains stagger bars that haven't been hit for a while, and ticks burns.
 local function update(dt: number)
+	local t = now()
+	updateBurns(t)
 	if not ExperimentConfig.Stagger.Enabled then
 		return
 	end
-	local t = now()
 	local settings = ExperimentConfig.Stagger
 	for model, state in states do
 		local value = numberAttribute(model, "Stagger")

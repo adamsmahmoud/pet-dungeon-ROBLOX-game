@@ -89,6 +89,58 @@ export type BossSpec = {
 	EnragedCooldown: number,
 }
 
+-- EXPERIMENT wave enemies (2026-12-06, a test, not final): each has at most ONE special
+-- move. One flat type for all of them; the comment says which kind reads which field.
+--   Beam    red strip towards the target, then everything in it is hit (Moss Golem).
+--           Length, Width, Damage. Red = dash i-frames don't help.
+--   Blink   vanishes and reappears BehindDistance studs behind its target, then attacks.
+--   Burrow  digs in (can't be shot or targeted), a red circle (Radius) appears under its
+--           target for Warn seconds, then it bursts out there for Damage. Travel = time
+--           underground before the red circle shows.
+--   Shield  gives every other enemy within Radius a shield of Amount x its max health.
+--   Summon  calls Adds around itself (Spread studs) while it has fewer than MaxAdds out.
+export type SpecialKind = "Beam" | "Blink" | "Burrow" | "Shield" | "Summon"
+export type SpecialSpec = {
+	Kind: SpecialKind,
+	MinRange: number, -- used only when its target is between these distances
+	MaxRange: number,
+	Windup: number,
+	Cooldown: number,
+	Length: number?,
+	Width: number?,
+	Damage: number?,
+	Radius: number?,
+	BehindDistance: number?,
+	Travel: number?,
+	Warn: number?,
+	Amount: number?,
+	Adds: { string }?,
+	MaxAdds: number?,
+	Spread: number?,
+}
+
+-- A ranged enemy with a Projectile fires a slow, visible thorn instead of an instant
+-- bolt. It flies straight at where the target was, can be dodged and SHOT DOWN.
+export type ProjectileSpec = {
+	Speed: number, -- studs/s
+	HitRadius: number, -- hits a player/pet whose centre is this close to the thorn
+	MaxDistance: number, -- gone after flying this far
+}
+
+-- Becomes `Count` enemies of type `Id` when it dies (Bloat Tick).
+export type SplitSpec = { Id: string, Count: number }
+
+-- Extra look on top of the tinted blocky body (cosmetic, but part of what makes a type
+-- recognisable). Hover = studs it floats above the ground (flyers): it's still a walking
+-- Humanoid, just with a tall HipHeight, so bullets and pets reach it in the air.
+export type LookSpec = {
+	Hover: number?,
+	Wings: boolean?, -- two wings the clients flap (EffectsController)
+	WidthScale: number?, -- times its body width (a fat Bloat Tick)
+	Crystal: boolean?, -- a glowing crystal on its back: a weak point (counts as a headshot)
+	Light: Color3?, -- a glow around it
+}
+
 export type EnemyDef = {
 	DisplayName: string,
 	Kind: EnemyKind,
@@ -105,6 +157,11 @@ export type EnemyDef = {
 	Dash: DashSpec?,
 	Shout: ShoutSpec?,
 	Boss: BossSpec?, -- only the boss: replaces the normal AI with the boss's
+	-- EXPERIMENT wave enemies (see the types above):
+	Special: SpecialSpec?,
+	Projectile: ProjectileSpec?,
+	SplitInto: SplitSpec?,
+	Look: LookSpec?,
 }
 
 local Enemies: { [string]: EnemyDef } = {
@@ -196,6 +253,192 @@ local Enemies: { [string]: EnemyDef } = {
 			EnragedCooldown = 0.75,
 		},
 	},
+
+	-- EXPERIMENT wave enemies (2026-12-06): a TEST of the user's picks, not final.
+	-- Numbers assume the rifle's ~112 damage/s (14 x 8): a Nibbler dies to 2 bullets, a
+	-- Moss Golem takes ~4 s of steady fire (less through its crystal).
+	Nibbler = { -- swarm fodder: comes in packs (WaveConfig Roster Pack)
+		DisplayName = "Nibbler",
+		Kind = "Melee",
+		Color = Color3.fromRGB(205, 170, 120),
+		Scale = 0.6,
+		MaxHealth = 22,
+		WalkSpeed = 19, -- faster than you walk: you have to shoot them, not outrun them
+		AggroRange = 70,
+		Damage = 4,
+		AttackRange = 4,
+		AttackWindup = 0.35,
+		AttackCooldown = 1,
+	},
+	Puffbat = { -- fast flyer that swoops in (its Dash is the swoop)
+		DisplayName = "Puffbat",
+		Kind = "Melee",
+		Color = Color3.fromRGB(185, 110, 200),
+		Scale = 0.7,
+		MaxHealth = 30,
+		WalkSpeed = 17,
+		AggroRange = 70,
+		Damage = 7,
+		AttackRange = 5,
+		AttackWindup = 0.4,
+		AttackCooldown = 1.6,
+		Dash = { MinRange = 8, MaxRange = 28, Windup = 0.5, Speed = 55, Duration = 0.35, Cooldown = 4, Damage = 9 },
+		Look = { Hover = 6, Wings = true },
+	},
+	Thornspitter = { -- slow thorns you can dodge or shoot down
+		DisplayName = "Thornspitter",
+		Kind = "Ranged",
+		Color = Color3.fromRGB(90, 150, 60),
+		Scale = 0.9,
+		MaxHealth = 60,
+		WalkSpeed = 11,
+		AggroRange = 70,
+		Damage = 10,
+		AttackRange = 45,
+		AttackWindup = 0.7,
+		AttackCooldown = 2.2,
+		RetreatDistance = 18,
+		Projectile = { Speed = 32, HitRadius = 2.5, MaxDistance = 70 },
+	},
+	MossGolem = { -- slow tank: charged beam, crystal weak point on its back
+		DisplayName = "Moss Golem",
+		Kind = "Melee",
+		Color = Color3.fromRGB(80, 110, 70),
+		Scale = 1.6,
+		MaxHealth = 420,
+		WalkSpeed = 8,
+		AggroRange = 70,
+		Damage = 16,
+		AttackRange = 7,
+		AttackWindup = 0.9,
+		AttackCooldown = 1.8,
+		Special = {
+			Kind = "Beam",
+			MinRange = 10,
+			MaxRange = 45,
+			Windup = 1.4,
+			Cooldown = 7,
+			Length = 50,
+			Width = 5,
+			Damage = 24,
+		},
+		Look = { Crystal = true },
+	},
+	BlinkImp = { -- teleports behind you, then strikes
+		DisplayName = "Blink Imp",
+		Kind = "Melee",
+		Color = Color3.fromRGB(150, 35, 45),
+		Scale = 0.85,
+		MaxHealth = 55,
+		WalkSpeed = 14,
+		AggroRange = 70,
+		Damage = 11,
+		AttackRange = 5,
+		AttackWindup = 0.5, -- after a blink: your window to turn and shoot or dash
+		AttackCooldown = 1.4,
+		Special = { Kind = "Blink", MinRange = 12, MaxRange = 80, Windup = 0.4, Cooldown = 6, BehindDistance = 4 },
+	},
+	Glowmoth = { -- flying support: shields its allies, keeps its distance
+		DisplayName = "Glowmoth",
+		Kind = "Ranged",
+		Color = Color3.fromRGB(240, 220, 140),
+		Scale = 0.8,
+		MaxHealth = 45,
+		WalkSpeed = 13,
+		AggroRange = 70,
+		Damage = 5,
+		AttackRange = 35,
+		AttackWindup = 0.6,
+		AttackCooldown = 2,
+		RetreatDistance = 22,
+		Special = {
+			Kind = "Shield",
+			MinRange = 0,
+			MaxRange = 1000,
+			Windup = 0.9,
+			Cooldown = 9,
+			Radius = 22,
+			Amount = 0.4,
+		},
+		Look = { Hover = 8, Wings = true, Light = Color3.fromRGB(255, 240, 160) },
+	},
+	BloatTick = { -- splits into 3 Ticklings when it dies
+		DisplayName = "Bloat Tick",
+		Kind = "Melee",
+		Color = Color3.fromRGB(160, 60, 110),
+		Scale = 1.1,
+		MaxHealth = 90,
+		WalkSpeed = 10,
+		AggroRange = 70,
+		Damage = 9,
+		AttackRange = 5,
+		AttackWindup = 0.6,
+		AttackCooldown = 1.6,
+		SplitInto = { Id = "Tickling", Count = 3 },
+		Look = { WidthScale = 1.6 },
+	},
+	Tickling = { -- only from a Bloat Tick (not in the wave roster)
+		DisplayName = "Tickling",
+		Kind = "Melee",
+		Color = Color3.fromRGB(190, 90, 140),
+		Scale = 0.55,
+		MaxHealth = 18,
+		WalkSpeed = 18,
+		AggroRange = 70,
+		Damage = 4,
+		AttackRange = 4,
+		AttackWindup = 0.35,
+		AttackCooldown = 1,
+	},
+	Burrower = { -- digs under you and bursts out of a red circle
+		DisplayName = "Burrower",
+		Kind = "Melee",
+		Color = Color3.fromRGB(130, 90, 50),
+		Scale = 1,
+		MaxHealth = 80,
+		WalkSpeed = 12,
+		AggroRange = 70,
+		Damage = 10,
+		AttackRange = 5,
+		AttackWindup = 0.55,
+		AttackCooldown = 1.5,
+		Special = {
+			Kind = "Burrow",
+			MinRange = 10,
+			MaxRange = 80,
+			Windup = 0.6,
+			Cooldown = 8,
+			Travel = 1.2,
+			Warn = 1,
+			Radius = 7,
+			Damage = 18,
+		},
+	},
+	HiveMother = { -- flying mini-boss: keeps calling Puffbats
+		DisplayName = "Hive Mother",
+		Kind = "Ranged",
+		Color = Color3.fromRGB(220, 170, 60),
+		Scale = 1.8,
+		MaxHealth = 900,
+		WalkSpeed = 9,
+		AggroRange = 70,
+		Damage = 8,
+		AttackRange = 40,
+		AttackWindup = 0.8,
+		AttackCooldown = 2,
+		RetreatDistance = 18,
+		Special = {
+			Kind = "Summon",
+			MinRange = 0,
+			MaxRange = 1000,
+			Windup = 1,
+			Cooldown = 10,
+			Adds = { "Puffbat", "Puffbat", "Puffbat" },
+			MaxAdds = 6,
+			Spread = 8,
+		},
+		Look = { Hover = 9, Wings = true, Light = Color3.fromRGB(255, 200, 80) },
+	},
 }
 
 local EnemyConfig = {
@@ -210,6 +453,9 @@ local EnemyConfig = {
 	RangedReachFactor = 1.25,
 	DashStopDistance = 3, -- a dash ends early when a character is this close ahead
 	HealthPerExtraPlayer = 0.6, -- +60% enemy health per extra party member
+	-- Studs a pet must be CLOSER than the nearest player to be picked as the target.
+	-- 0 = whichever is closest (the dungeon); the wave arena overrides it (WaveConfig).
+	PetTargetPenalty = 0,
 	CorpseTime = 2, -- seconds a dead enemy stays before it's removed
 	HitSound = "Punch", -- EffectsConfig.Sounds key for melee hits and dashes
 }

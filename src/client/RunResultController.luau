@@ -285,9 +285,14 @@ local function show(outcome: "Died" | "Cleared", stats: { [unknown]: unknown })
 
 	local totalRooms = field(stats, "TotalRooms")
 	addStat(1, "Clock", "Time", field(stats, "Seconds"), formatTime)
-	addStat(2, "Key", "Rooms cleared", field(stats, "Rooms"), function(n: number): string
-		return `{n} / {totalRooms}`
-	end)
+	-- A wave arena run (EXPERIMENT) sends Waves instead of a room count.
+	if stats.Waves ~= nil then
+		addStat(2, "Key", "Waves survived", field(stats, "Waves"), plain)
+	else
+		addStat(2, "Key", "Rooms cleared", field(stats, "Rooms"), function(n: number): string
+			return `{n} / {totalRooms}`
+		end)
+	end
 	addStat(3, "Sword", "Enemies defeated", field(stats, "Enemies"), plain)
 
 	if not died then

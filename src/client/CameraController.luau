@@ -37,6 +37,13 @@
 	   and fades to nothing over its duration. Done here because this is the one script
 	   that moves the camera.
 
+	6. Shooter mode (EXPERIMENT wave arena, GunConfig.Camera). GunController turns it on
+	   in the arena: the zoom distance is fixed, the shoulder slide is wider, and holding
+	   right-click (setAiming) narrows the FOV for a zoom and tucks the camera in. Recoil
+	   (kick) tips the view up a little per shot and eases back by itself. The kick is
+	   only added on top of Roblox's camera each frame (like the shake), so it never
+	   piles up into where you're aiming for good.
+
 	Camera numbers are cosmetic, so they're constants here, not Config.
 ]]
 
@@ -46,8 +53,9 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
-local CharacterConfig =
-	require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"):WaitForChild("CharacterConfig"))
+local Config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config")
+local CharacterConfig = require(Config:WaitForChild("CharacterConfig"))
+local GunConfig = require(Config:WaitForChild("GunConfig"))
 
 local RENDER_STEP_NAME = "DC_Camera"
 
@@ -90,6 +98,13 @@ local shakeAmplitude = 0
 local shakeDuration = 0
 local shakeLeft = 0
 local shakeRandom = Random.new()
+-- Shooter mode (EXPERIMENT wave arena).
+local shooterMode = false
+local aiming = false
+local recoilPitch = 0 -- degrees the view is tipped up right now
+local recoilYaw = 0 -- degrees sideways
+local savedMinZoom = 0 -- the player's zoom limits before shooter mode, restored after
+local savedMaxZoom = 0
 
 local wallParams = RaycastParams.new()
 wallParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -107,6 +122,39 @@ end
 -- to the middle again.
 function CameraController.setMouseFree(free: boolean)
 	mouseFree = free
+end
+
+-- Shooter mode on (the wave arena) or off. Fixes the zoom distance while on.
+function CameraController.setShooterMode(on: boolean)
+	if on == shooterMode then
+		return
+	end
+	shooterMode = on
+	if on then
+		savedMinZoom = player.CameraMinZoomDistance
+		savedMaxZoom = player.CameraMaxZoomDistance
+		-- Max first, then min: Roblox clamps one to the other as they change.
+		player.CameraMaxZoomDistance = GunConfig.Camera.Distance
+		player.CameraMinZoomDistance = GunConfig.Camera.Distance
+	else
+		aiming = false
+		recoilPitch = 0
+		recoilYaw = 0
+		player.CameraMinZoomDistance = savedMinZoom
+		player.CameraMaxZoomDistance = savedMaxZoom
+	end
+end
+
+-- Right-click held (true) or let go (false). Only does anything in shooter mode.
+function CameraController.setAiming(on: boolean)
+	aiming = on and shooterMode
+end
+
+-- One shot's recoil: `pitch` degrees up and `yaw` degrees sideways (signed).
+function CameraController.kick(pitch: number, yaw: number)
+	local settings = GunConfig.Recoil
+	recoilPitch = math.min(recoilPitch + pitch, settings.MaxPitch)
+	recoilYaw = math.clamp(recoilYaw + yaw, -settings.MaxPitch, settings.MaxPitch)
 end
 
 -- Shakes the camera: `amplitude` studs at first, fading out over `duration` seconds.
@@ -151,7 +199,29 @@ local function updateFov(camera: Camera, humanoid: Humanoid, dt: number)
 	local sprinting = humanoid.WalkSpeed >= CharacterConfig.Movement.SprintSpeed - 0.01
 		and humanoid.MoveDirection.Magnitude > MOVING_THRESHOLD
 	local goal = if sprinting then SPRINT_FOV else DEFAULT_FOV
-	camera.FieldOfView += (goal - camera.FieldOfView) * easeAlpha(FOV_EASE, dt)
+	local ease = FOV_EASE
+	if shooterMode then
+		-- Aiming wins over sprinting: the zoom is what you asked for.
+		local cam = GunConfig.Camera
+		goal = if aiming then cam.AimFov elseif sprinting then SPRINT_FOV else cam.HipFov
+		ease = cam.FovEase
+	end
+	camera.FieldOfView += (goal - camera.FieldOfView) * easeAlpha(ease, dt)
+end
+
+-- Adds this frame's recoil tilt and lets it ease back toward nothing.
+local function applyRecoil(camera: Camera, dt: number)
+	if recoilPitch == 0 and recoilYaw == 0 then
+		return
+	end
+	camera.CFrame *= CFrame.Angles(math.rad(recoilPitch), math.rad(recoilYaw), 0)
+	local settle = easeAlpha(GunConfig.Recoil.Recovery, dt)
+	recoilPitch -= recoilPitch * settle
+	recoilYaw -= recoilYaw * settle
+	if math.abs(recoilPitch) < 0.01 and math.abs(recoilYaw) < 0.01 then
+		recoilPitch = 0
+		recoilYaw = 0
+	end
 end
 
 -- Slides the camera over the right shoulder (camera-space), stopping short of walls.
@@ -160,7 +230,11 @@ local function applyShoulder(camera: Camera, character: Model)
 	if (base.Position - camera.Focus.Position).Magnitude < FIRST_PERSON_DISTANCE then
 		return
 	end
-	local slide = base:VectorToWorldSpace(SHOULDER_OFFSET)
+	local offset = SHOULDER_OFFSET
+	if shooterMode then
+		offset = if aiming then GunConfig.Camera.AimOffset else GunConfig.Camera.HipOffset
+	end
+	local slide = base:VectorToWorldSpace(offset)
 	local length = slide.Magnitude
 	wallParams.FilterDescendantsInstances = { character }
 	local hit = Workspace:Raycast(base.Position, slide.Unit * (length + WALL_MARGIN), wallParams)
@@ -240,6 +314,7 @@ local function step(dt: number)
 		applyShoulder(camera, character)
 	end
 	wasLocked = locked
+	applyRecoil(camera, dt)
 	applyShake(camera, dt) -- last, on top of everything else
 end
 

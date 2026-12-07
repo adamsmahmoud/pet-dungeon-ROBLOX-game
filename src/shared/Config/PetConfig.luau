@@ -14,6 +14,28 @@
 
 export type PetKind = "Melee" | "Ranged"
 
+-- A pet's PASSIVE (wave arena, 2026-12-06): always on while the pet is alive (also while
+-- recalled), it changes YOUR bullets. Damage scales with the pet: the pet's own damage
+-- (level, arena perks) x DamageMultiplier. Fields a kind doesn't use are 0.
+--   Ignite  each bullet that hits has `Chance` to set the enemy on fire: it takes the
+--           damage every TickInterval seconds for Duration seconds (a new ignite
+--           restarts the clock; it doesn't stack)
+--   Chain   every `Every`-th bullet that hits jumps on to ChainCount more enemies, each
+--           within ChainRange studs of the last
+export type PetPassiveKind = "Ignite" | "Chain"
+export type PetPassiveDef = {
+	Kind: PetPassiveKind,
+	DisplayName: string,
+	Description: string, -- one line for menus
+	DamageMultiplier: number,
+	Chance: number, -- Ignite
+	Duration: number, -- Ignite, seconds
+	TickInterval: number, -- Ignite, seconds
+	Every: number, -- Chain
+	ChainCount: number, -- Chain
+	ChainRange: number, -- Chain, studs
+}
+
 export type PetDef = {
 	DisplayName: string,
 	Kind: PetKind,
@@ -25,6 +47,7 @@ export type PetDef = {
 	HealthPerLevel: number,
 	AttackRange: number, -- studs: attacks when the target's centre is this close
 	AttackCooldown: number, -- seconds between attacks
+	Passive: PetPassiveDef?, -- nil = this pet has no passive
 }
 
 local Pets: { [string]: PetDef } = {
@@ -39,6 +62,19 @@ local Pets: { [string]: PetDef } = {
 		HealthPerLevel = 30,
 		AttackRange = 5,
 		AttackCooldown = 0.9,
+		-- Level 1 pup in the arena: 12 x 0.35 = ~4 damage every 0.5 s for 3 s (~25 per ignite).
+		Passive = {
+			Kind = "Ignite",
+			DisplayName = "Kindling",
+			Description = "Your bullets can set enemies on fire",
+			DamageMultiplier = 0.35,
+			Chance = 0.15,
+			Duration = 3,
+			TickInterval = 0.5,
+			Every = 0,
+			ChainCount = 0,
+			ChainRange = 0,
+		},
 	},
 	Sparkwing = {
 		DisplayName = "Sparkwing",
@@ -51,6 +87,19 @@ local Pets: { [string]: PetDef } = {
 		HealthPerLevel = 20,
 		AttackRange = 28,
 		AttackCooldown = 1.2,
+		-- Level 1 Sparkwing: 8 x 1.5 = 12 damage to each of 2 extra enemies.
+		Passive = {
+			Kind = "Chain",
+			DisplayName = "Static Rounds",
+			Description = "Every 10th bullet that hits chains to 2 more enemies",
+			DamageMultiplier = 1.5,
+			Chance = 0,
+			Duration = 0,
+			TickInterval = 0,
+			Every = 10,
+			ChainCount = 2,
+			ChainRange = 14,
+		},
 	},
 }
 

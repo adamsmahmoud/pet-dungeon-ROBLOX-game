@@ -15,16 +15,23 @@
 	(small phones vs bigger screens), so the cluster uses the same rule: a screen whose
 	shorter side is 500 pixels or less counts as small.
 
+	EXPERIMENT wave arena: while the Player attribute Tags.InArena is true, ATTACK, BLOCK and
+	HEAVY are hidden (no melee there) and FIRE (hold), AIM (toggle) and RELOAD appear in
+	their places; they call GunController. Pet recall is a button in the arena HUD itself.
+
 	The buttons only call ActionController; all rules (cooldowns, combos) live there.
 	Sizes and colours are cosmetic constants, not Config. Placeholder look until a
 	ui-mockup pass designs the real HUD.
 ]]
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local Tags = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Tags"))
 local ActionController = require(script.Parent:WaitForChild("ActionController"))
+local GunController = require(script.Parent:WaitForChild("GunController"))
 
 -- Small-screen rule, matching Roblox's own touch controls.
 local SMALL_SCREEN_SIDE = 500
@@ -63,6 +70,7 @@ local LARGE_LAYOUT: Layout = {
 local BUTTON_COLOR = Color3.fromRGB(25, 25, 35)
 local BUTTON_TRANSPARENCY = 0.35
 local SPRINT_ON_COLOR = Color3.fromRGB(60, 160, 255)
+local AIM_ON_COLOR = Color3.fromRGB(255, 170, 40)
 local TEXT_COLOR = Color3.new(1, 1, 1)
 
 local TouchControlsController = {}
@@ -145,11 +153,36 @@ function TouchControlsController.init()
 	local attack = makeButton(gui, "ATTACK", layout.size, layout.attack)
 	local dash = makeButton(gui, "DASH", layout.smallSize, layout.dash)
 	local sprint = makeButton(gui, "SPRINT", layout.smallSize, layout.sprint)
+	local block = makeButton(gui, "BLOCK", layout.smallSize, layout.block)
+	local heavy = makeButton(gui, "HEAVY", layout.smallSize, layout.heavy)
 
 	onPress(attack, ActionController.attack)
 	onPress(dash, ActionController.dash)
-	onHold(makeButton(gui, "BLOCK", layout.smallSize, layout.block), ActionController.setBlock)
-	onHold(makeButton(gui, "HEAVY", layout.smallSize, layout.heavy), ActionController.setHeavy)
+	onHold(block, ActionController.setBlock)
+	onHold(heavy, ActionController.setHeavy)
+
+	-- Arena buttons, in the melee buttons' places (only one set shows at a time).
+	local fire = makeButton(gui, "FIRE", layout.size, layout.attack)
+	local aim = makeButton(gui, "AIM", layout.smallSize, layout.block)
+	local reload = makeButton(gui, "RELOAD", layout.smallSize, layout.heavy)
+	onHold(fire, GunController.setTrigger)
+	onPress(aim, function()
+		local on = GunController.toggleAim()
+		aim.BackgroundColor3 = if on then AIM_ON_COLOR else BUTTON_COLOR
+	end)
+	onPress(reload, GunController.reload)
+	local function showArenaButtons()
+		local inArena = player:GetAttribute(Tags.InArena) == true
+		attack.Visible = not inArena
+		block.Visible = not inArena
+		heavy.Visible = not inArena
+		fire.Visible = inArena
+		aim.Visible = inArena
+		reload.Visible = inArena
+		aim.BackgroundColor3 = BUTTON_COLOR -- aim is off when the mode changes
+	end
+	showArenaButtons()
+	player:GetAttributeChangedSignal(Tags.InArena):Connect(showArenaButtons)
 	onPress(sprint, function()
 		ActionController.toggleSprint()
 		-- Sprint is a toggle on touch, so show whether it's on.

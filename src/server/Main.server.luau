@@ -18,10 +18,12 @@ require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Net"))
 local DamageService = require(script.Parent:WaitForChild("DamageService"))
 local DataService = require(script.Parent:WaitForChild("DataService"))
 local EnemyService = require(script.Parent:WaitForChild("EnemyService"))
+local GunService = require(script.Parent:WaitForChild("GunService"))
 local PetService = require(script.Parent:WaitForChild("PetService"))
 local PlayerCombatService = require(script.Parent:WaitForChild("PlayerCombatService"))
 local StageService = require(script.Parent:WaitForChild("StageService"))
 local TrainingDummyService = require(script.Parent:WaitForChild("TrainingDummyService"))
+local WaveService = require(script.Parent:WaitForChild("WaveService"))
 
 -- Data first, so later systems (pets) can rely on DataService.onLoaded.
 DataService.init()
@@ -32,5 +34,8 @@ TrainingDummyService.init()
 -- Enemies before the stage, which asks EnemyService for them.
 EnemyService.init()
 StageService.init()
+-- EXPERIMENT wave arena: the rifle first, then the runs that hand it out.
+GunService.init()
+WaveService.init()
 
 print("[Server] started")

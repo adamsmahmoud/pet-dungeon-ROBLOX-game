@@ -109,8 +109,10 @@ local function now(): number
 	return Workspace:GetServerTimeNow()
 end
 
+local ROOM_GROUP_PREFIX = "Room" -- every room's EnemyService group name starts with this
+
 local function roomGroup(index: number): string
-	return `Room{index}` -- EnemyService group name
+	return `{ROOM_GROUP_PREFIX}{index}` -- EnemyService group name
 end
 
 ---------------------------------------------------------------------------------------
@@ -318,7 +320,7 @@ local function stats(coins: number, petXp: number): { [string]: number }
 		Rooms = math.max(roomIndex - 1, 0), -- rooms fully cleared before this moment
 		TotalRooms = #rooms,
 		Seconds = math.floor(now() - runStartedAt),
-		Enemies = EnemyService.defeatedCount(), -- the whole party's kills this run
+		Enemies = EnemyService.defeatedCount(ROOM_GROUP_PREFIX), -- the whole party's kills this run
 		Coins = coins,
 		PetXp = petXp,
 	}
@@ -459,7 +461,7 @@ local function resetStage()
 	for player in members do
 		removeMember(player, nil)
 	end
-	EnemyService.clearAll()
+	EnemyService.clearGroups(ROOM_GROUP_PREFIX) -- only the dungeon's enemies, never the arena's
 	closeAllDoors()
 	if chest then
 		chest:Destroy()

@@ -54,6 +54,30 @@ test("no target = Idle (even with a shout ready and pets close)", function()
 	eq(EnemyRules.decide(s), "Idle", "action")
 end)
 
+test("special: used when ready, wanted and in its band", function()
+	local s = situation({ distance = 20, specialReadyAt = 0, specialMin = 10, specialMax = 40 })
+	eq(EnemyRules.decide(s), "Special", "in band")
+end)
+
+test("special: not when out of its band, on cooldown or unwanted", function()
+	-- Dash on cooldown, so the fallback is a plain Chase.
+	local base = { distance = 20, dashReadyAt = 99, specialMin = 10, specialMax = 40, specialReadyAt = 0 }
+	local tooClose = table.clone(base)
+	tooClose.distance = 8
+	eq(EnemyRules.decide(situation(tooClose)), "Chase", "too close")
+	local cooling = table.clone(base)
+	cooling.specialReadyAt = 11
+	eq(EnemyRules.decide(situation(cooling)), "Chase", "cooldown")
+	local unwanted = table.clone(base)
+	unwanted.specialWanted = false
+	eq(EnemyRules.decide(situation(unwanted)), "Chase", "unwanted")
+end)
+
+test("special beats a ready dash", function()
+	local s = situation({ distance = 20, specialReadyAt = 0, specialMin = 10, specialMax = 40 })
+	eq(EnemyRules.decide(s), "Special", "special first")
+end)
+
 test("shout beats everything when ready and a pet is close", function()
 	eq(EnemyRules.decide(situation({ distance = 3, petsInShout = 1 })), "Shout", "action")
 end)

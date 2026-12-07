@@ -308,10 +308,16 @@ local function canAct(f: Fighter, t: number): boolean
 	return f.alive and ActionRules.canAct(t, f.busyUntil, CharacterConfig.Input.ServerTolerance)
 end
 
+-- EXPERIMENT wave arena: there you fight with the rifle (GunService), so punches, the
+-- block and the heavy are off. Dash and sprint still work.
+local function meleeAllowed(f: Fighter): boolean
+	return f.player:GetAttribute(Tags.InArena) ~= true
+end
+
 local function m1(f: Fighter): boolean
 	local t = now()
-	if f.blocking or f.charging then
-		return false -- let go of block / the heavy first
+	if f.blocking or f.charging or not meleeAllowed(f) then
+		return false -- let go of block / the heavy first (or: no melee in the arena)
 	end
 	if not canAct(f, t) or t < f.comboCooldownUntil - CharacterConfig.Input.ServerTolerance then
 		return false
@@ -353,7 +359,7 @@ end
 
 local function startBlock(f: Fighter): boolean
 	local t = now()
-	if not ExperimentConfig.Block.Enabled or f.charging then
+	if not ExperimentConfig.Block.Enabled or f.charging or not meleeAllowed(f) then
 		return false
 	end
 	if f.blocking then
@@ -383,7 +389,7 @@ end
 local function startCharge(f: Fighter): boolean
 	local t = now()
 	local settings = ExperimentConfig.HeavyAttack
-	if not settings.Enabled or f.blocking or f.charging then
+	if not settings.Enabled or f.blocking or f.charging or not meleeAllowed(f) then
 		return false
 	end
 	local tolerance = CharacterConfig.Input.ServerTolerance
