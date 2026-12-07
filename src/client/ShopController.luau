@@ -13,8 +13,11 @@
 	    and a marker shows how far away it is; in the last seconds it blinks; then it
 	    sinks back down just before the server puts it away.
 	  - opens the SHOP PANEL when you use the stall's ProximityPrompt ("Hold E" pop-up;
-	    a tap on mobile): item cards with YOUR prices (from Net.WaveState), a Ready
-	    button, a close button. Buying = Net.RequestBuyItem; Ready = Net.RequestShopReady.
+	    a tap on mobile): a slate panel with a gold rim (like the perk pick, 2026-12-07)
+	    showing this visit's STOCK (rolled by the server, Net.WaveState ShopStock) as
+	    cards coloured by rarity (Epic and Legendary shine), with YOUR prices (green =
+	    you can afford it, red = not yet), a Ready button, a close button.
+	    Buying = Net.RequestBuyItem; Ready = Net.RequestShopReady.
 
 	Why the animation is local: the server only parents the model; moving it every frame
 	on the server would replicate choppily. Each client moves its own copy, smoothly, and
@@ -75,10 +78,11 @@ local CARD_TITLE = 26
 local CARD_BODY = 20
 local PRICE_TEXT = 26
 local SMALL_TEXT = 24
-local PANEL_FILL = Color3.fromHex("#fff4d6")
-local PANEL_FILL_BOTTOM = Color3.fromHex("#ffd98a")
-local GREEN =
-	{ top = Color3.fromHex("#5dfe1f"), bottom = Color3.fromHex("#2fd81a"), shadow = Color3.fromHex("#13560a") }
+local CARD_RARITY = 18
+local PRICE_OK = Color3.fromHex("#9dff7a") -- you can afford it
+local PRICE_SHORT = Color3.fromHex("#ff7a7a") -- not enough gold
+local PRICE_SOLD = Color3.fromHex("#c8ccd4")
+local MAX_STOCK = 8 -- more ids than this from the network = bad data, ignored
 local BLUE = { top = Color3.fromHex("#6ec3ff"), bottom = Color3.fromHex("#2f7dff"), shadow = Color3.fromHex("#16397a") }
 local GREY = { top = Color3.fromHex("#9aa3ad"), bottom = Color3.fromHex("#6b747e"), shadow = Color3.fromHex("#33393f") }
 local RED = { top = Color3.fromHex("#ff7a7a"), bottom = Color3.fromHex("#e83b3b"), shadow = Color3.fromHex("#6e1515") }
@@ -88,6 +92,7 @@ type ShopState = {
 	Phase: string,
 	PhaseEndsAt: number,
 	Gold: number,
+	Stock: { string }, -- item ids on sale this visit, in card order
 	Prices: { [string]: number }, -- -1 = sold out
 	Ready: boolean,
 	ReadyCount: number,
@@ -135,10 +140,29 @@ local function playCosmetic(label: string, fn: () -> ...any)
 	end)
 end
 
+-- Shop items by id (the stock arrives as ids).
+local SHOP_ITEMS: { [string]: WaveConfig.ShopItem } = {}
+for _, item in WaveConfig.ShopItems do
+	SHOP_ITEMS[item.Id] = item
+end
+
 local function readState(raw: { [string]: unknown }): ShopState
 	local function number(key: string): number
 		local v = raw[key]
 		return if typeof(v) == "number" and math.isfinite(v) then v else 0
+	end
+	-- Only ids that are real shop items, each once.
+	local stock: { string } = {}
+	local rawStock = raw.ShopStock
+	if typeof(rawStock) == "table" then
+		for i, id in rawStock :: { unknown } do
+			if i > MAX_STOCK then
+				break
+			end
+			if typeof(id) == "string" and SHOP_ITEMS[id] and not table.find(stock, id) then
+				table.insert(stock, id)
+			end
+		end
 	end
 	local prices: { [string]: number } = {}
 	local rawPrices = raw.ShopPrices
@@ -154,6 +178,7 @@ local function readState(raw: { [string]: unknown }): ShopState
 		Phase = if typeof(raw.Phase) == "string" then raw.Phase :: string else "",
 		PhaseEndsAt = number("PhaseEndsAt"),
 		Gold = number("Gold"),
+		Stock = stock,
 		Prices = prices,
 		Ready = raw.Ready == true,
 		ReadyCount = number("ReadyCount"),
@@ -309,7 +334,7 @@ local function closePanel()
 	local p = panel
 	if p then
 		p:Destroy()
-		CameraController.setMouseFree(false)
+		CameraController.setMouseFree("Shop", false)
 	end
 	panel = nil
 	goldLabel = nil
@@ -425,8 +450,8 @@ local function refreshPanel(st: ShopState)
 	end
 	-- Card prices and colours only change after a purchase: redo them only then.
 	local keyParts = { tostring(st.Gold) }
-	for _, item in WaveConfig.ShopItems do
-		table.insert(keyParts, tostring(st.Prices[item.Id] or -1))
+	for _, id in st.Stock do
+		table.insert(keyParts, tostring(st.Prices[id] or -1))
 	end
 	local key = table.concat(keyParts, ",")
 	if key == cardsKey then
@@ -437,11 +462,14 @@ local function refreshPanel(st: ShopState)
 		local price = st.Prices[id] or -1
 		local soldOut = price < 0
 		UiKit.setText(card.price, if soldOut then "SOLD OUT" else `{price} gold`)
-		-- Green = you can afford it. The face's gradient carries the colour.
-		local look = if soldOut then GREY elseif st.Gold >= price then GREEN else RED
-		local gradient = card.button.face:FindFirstChildOfClass("UIGradient")
-		if gradient then
-			gradient.Color = ColorSequence.new(look.top, look.bottom)
+		-- The card keeps its rarity colour; the PRICE says whether you can afford it.
+		card.price.label.TextColor3 = if soldOut then PRICE_SOLD elseif st.Gold >= price then PRICE_OK else PRICE_SHORT
+		if soldOut then
+			-- Sold out: the card goes grey (and its shine stops mattering).
+			local gradient = card.button.face:FindFirstChildOfClass("UIGradient")
+			if gradient then
+				gradient.Color = ColorSequence.new(GREY.top, GREY.bottom)
+			end
 		end
 	end
 end
@@ -460,8 +488,14 @@ local function openPanel()
 	holder.BackgroundTransparency = 1
 	holder.Parent = gui
 	UiKit.autoScale(holder)
-	local content = UiKit.framed(holder, PANEL_FILL, PANEL_FILL_BOTTOM)
-	content.Size = UDim2.fromScale(1, 1)
+	-- Motion goes on an inner frame (UiKit: one UIScale per element).
+	local motion = Instance.new("Frame")
+	motion.Size = UDim2.fromScale(1, 1)
+	motion.BackgroundTransparency = 1
+	motion.Parent = holder
+	local outer, content = UiKit.slatePanel(motion)
+	outer.Size = UDim2.fromScale(1, 1)
+	local inner = PANEL_SIZE.X - 12 -- the body's width inside the 6 px gold rim
 
 	local title = UiKit.text(content, "Critter Shop", TITLE_TEXT)
 	title.holder.Size = UDim2.new(1, 0, 0, 60)
@@ -471,16 +505,20 @@ local function openPanel()
 	gold.holder.Position = UDim2.fromOffset(0, 68)
 	goldLabel = gold
 
-	local count = #WaveConfig.ShopItems
+	local count = #st.Stock
 	local rowWidth = count * CARD_SIZE.X + (count - 1) * CARD_GAP
-	local left = (PANEL_SIZE.X - rowWidth) / 2
-	for i, item in WaveConfig.ShopItems do
-		local card = UiKit.depthButton(content, "", CARD_TITLE, GREY)
+	local left = (inner - rowWidth) / 2
+	for i, itemId in st.Stock do
+		local item = SHOP_ITEMS[itemId]
+		local card = UiKit.depthButton(content, "", CARD_TITLE, UiKit.RarityColors[item.Rarity] or GREY)
 		card.button.Size = UDim2.fromOffset(CARD_SIZE.X, CARD_SIZE.Y)
 		card.button.Position = UDim2.fromOffset(left + (i - 1) * (CARD_SIZE.X + CARD_GAP), 110)
+		local rarity = UiKit.text(card.face, string.upper(item.Rarity), CARD_RARITY)
+		rarity.holder.Size = UDim2.new(1, -16, 0, 24)
+		rarity.holder.Position = UDim2.fromOffset(8, 8)
 		local name = UiKit.text(card.face, item.Name, CARD_TITLE)
-		name.holder.Size = UDim2.new(1, -16, 0, 70)
-		name.holder.Position = UDim2.fromOffset(8, 14)
+		name.holder.Size = UDim2.new(1, -16, 0, 62)
+		name.holder.Position = UDim2.fromOffset(8, 28)
 		name.label.TextWrapped = true
 		name.shadow.TextWrapped = true
 		local body = UiKit.text(card.face, item.Description, CARD_BODY)
@@ -495,6 +533,7 @@ local function openPanel()
 		card.button.Activated:Connect(function()
 			Net.RequestBuyItem:FireServer(id)
 		end)
+		UiKit.rarityFlair(card, item.Rarity) -- Epic / Legendary shine
 		cards[id] = { button = card, price = price }
 	end
 
@@ -514,7 +553,8 @@ local function openPanel()
 
 	panel = holder
 	refreshPanel(st)
-	CameraController.setMouseFree(true)
+	UiKit.popIn(motion)
+	CameraController.setMouseFree("Shop", true)
 end
 
 local function updatePanel()
@@ -540,8 +580,6 @@ local function updatePanel()
 		return
 	end
 	refreshPanel(st)
-	-- The perk cards (a Perk Crate) lock the mouse when they close; keep it free here.
-	CameraController.setMouseFree(true)
 end
 
 ---------------------------------------------------------------------------------------
@@ -570,6 +608,7 @@ function ShopController.init()
 	screen.Name = "ShopGui"
 	screen.ResetOnSpawn = false
 	screen.DisplayOrder = 6 -- above the wave HUD (5), under the Pets menu (10)
+	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling -- a card's glow stays behind its own card
 	screen.Parent = player:WaitForChild("PlayerGui")
 	gui = screen
 

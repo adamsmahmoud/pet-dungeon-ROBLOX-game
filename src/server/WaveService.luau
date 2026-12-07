@@ -98,6 +98,7 @@ local playerSpawn: BasePart
 local enemySpawns: { BasePart } = {}
 local arenaFolder: Instance
 local stall: Model? = nil -- nil = no stall built: the shop is skipped
+local shopStock: { string } = {} -- item ids on sale in the shop that's open (rolled per visit)
 local members: { [Player]: Member } = {}
 local wave = 0 -- the current (or last started) wave
 local cleared = 0 -- waves fully cleared this run
@@ -145,9 +146,17 @@ end
 -- Shop items by id, and the Stats items as the plain map WaveRules.totalStats works with.
 local SHOP_ITEMS: { [string]: WaveConfig.ShopItem } = {}
 local SHOP_STATS: { [string]: { [string]: number } } = {}
+-- For the stock roll: the Always items, and the rest by rarity (WaveRules.rollShopStock).
+local SHOP_ALWAYS: { string } = {}
+local SHOP_RARITIES: { [string]: string } = {}
 for _, item in WaveConfig.ShopItems do
 	SHOP_ITEMS[item.Id] = item
 	SHOP_STATS[item.Id] = item.Stats
+	if item.Always then
+		table.insert(SHOP_ALWAYS, item.Id)
+	else
+		SHOP_RARITIES[item.Id] = item.Rarity
+	end
 end
 
 -- The wave-size settings WaveRules needs, copied out of WaveConfig once.
@@ -319,18 +328,22 @@ local function sendState(m: Member, force: boolean?)
 		Stowed = PetService.isStowed(m.player),
 		RecallReadyAt = m.recallReadyAt,
 		Down = m.down,
+		ShopStock = shopStock, -- the ids on sale, in card order
 		ShopPrices = {},
 		Ready = m.ready,
 		ReadyCount = 0,
 		PartySize = memberCount(),
 	}
-	-- Shop prices for THIS member (each pays more for what they bought before); -1 = sold out.
+	-- Shop prices for THIS member, for the items in stock (each pays more for what they
+	-- bought before); -1 = sold out. The ids go into the change key too, so a new stock
+	-- is always sent.
 	local priceParts = {}
-	for _, item in WaveConfig.ShopItems do
+	for _, id in shopStock do
+		local item = SHOP_ITEMS[id]
 		local bought = m.bought[item.Id] or 0
 		local price = if bought >= item.MaxBuys then -1 else WaveRules.shopPrice(item.Price, item.PriceGrowth, bought)
 		state.ShopPrices[item.Id] = price
-		table.insert(priceParts, tostring(price))
+		table.insert(priceParts, `{item.Id}={price}`)
 	end
 	for _, other in members do
 		if other.ready then
@@ -390,6 +403,7 @@ local function resetArena()
 	if shop then
 		shop.Parent = ServerStorage -- put away (a run can end mid-shop, e.g. everyone leaves)
 	end
+	shopStock = {}
 	wave = 0
 	cleared = 0
 	phase = "Idle"
@@ -496,6 +510,7 @@ local function startWave(n: number)
 	EnemyService.spawnAtPositions(waveGroup(n), ids, spawnPositions(), memberCount(), {
 		aggroRange = WaveConfig.EnemyAggroRange,
 		healthMultiplier = WaveRules.healthMultiplier(n, WaveConfig.HealthPerWave),
+		damageMultiplier = WaveRules.healthMultiplier(n, WaveConfig.DamagePerWave),
 		petPenalty = WaveConfig.PetTargetPenalty,
 	})
 	local boss = WaveRules.isBossWave(n, WaveConfig.BossEvery)
@@ -599,6 +614,15 @@ local function openShop(t: number)
 	end
 	phase = "Shopping"
 	phaseEndsAt = t + WaveConfig.ShopTime
+	-- A fresh stock every visit, the same for the whole party (one stall).
+	shopStock = WaveRules.rollShopStock(
+		SHOP_ALWAYS,
+		SHOP_RARITIES,
+		WaveConfig.RarityOrder,
+		WaveConfig.ShopRarityWeights,
+		WaveConfig.ShopSlots,
+		rand
+	)
 	for _, m in members do
 		m.ready = false
 		if m.down then
@@ -826,6 +850,9 @@ local function onBuyItem(player: Player, itemId: unknown)
 	if not (m and item and shop) or phase ~= "Shopping" or m.down then
 		return
 	end
+	if not table.find(shopStock, item.Id) then
+		return -- not on sale this visit (a client can send any id)
+	end
 	-- Close to the stall, on the SERVER's copy of the character.
 	local root = livingRoot(player)
 	if not root or (root.Position - shop:GetPivot().Position).Magnitude > WaveConfig.ShopReach then
@@ -861,7 +888,7 @@ local function onBuyItem(player: Player, itemId: unknown)
 		m.offer = WaveRules.rollOffer(
 			PERK_RARITIES,
 			WaveConfig.RarityOrder,
-			WaveConfig.ShopCrateWeights,
+			item.CrateWeights or WaveConfig.ShopCrateWeights,
 			WaveConfig.PerkChoices,
 			rand
 		)

@@ -5,15 +5,23 @@
 
 	Everything here only DRAWS what the server sends and ASKS for things; WaveService
 	decides. What it shows, while you're in a run (Net.WaveState):
-	  top left      "WAVE 3", what's happening ("7 enemies left", "Next wave in 2"), gold
-	  under that    your pets panel: the RECALL button (also key G) and a Revive button
-	                per fallen pet (costs gold; RequestRevivePet)
-	  middle        the perk cards after each wave (Net.PerkOffer): click one to pick it
+	  top centre    "WAVE 3", what's happening ("7 enemies left", "Next wave in 2")
+	                (moved from the top left 2026-12-06: it overlapped the Pets button)
+	  above health  your gold, on the health bar's top-left corner (2026-12-07), so your
+	                numbers sit together where you already look
+	  left          a Revive button per fallen pet (costs gold; RequestRevivePet)
+	  bottom left   the recall line "G Recall pets" on your pets' card (PetSkillController
+	                draws it; this file says what it reads and handles the G key). It was a
+	                big button here until the 2026-12-06 playtest: too much space.
+	  middle        the perk cards after each wave (Net.PerkOffer) on a slate panel with a
+	                gold rim: they start face down and flip over one by one (Epic and
+	                Legendary cards shine, more for Legendary); click one to pick it
 	                (RequestPickPerk), with the seconds left before one is picked for you
 	  while down    "You're down" and the camera follows a teammate (spectating)
 
-	Placement avoids the existing HUD: messages and the boss bar are top centre, saved
-	coins top right, the Pets menu button middle left, health and skills bottom centre.
+	Placement avoids the existing HUD: saved coins top right, the Pets menu button middle
+	left, health bottom centre, your pets' card bottom left. HudController's top-centre
+	messages and boss bar are pushed down under the wave block (HudController.setTopReserve).
 	House style (UiKit). Sizes are reference px on a 1280x720 screen (UiKit.autoScale).
 ]]
 
@@ -27,8 +35,11 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Net = require(Shared:WaitForChild("Net"))
 local Tags = require(Shared:WaitForChild("Tags"))
 local WaveConfig = require(Shared:WaitForChild("Config"):WaitForChild("WaveConfig"))
+local ExperimentConfig = require(Shared:WaitForChild("Config"):WaitForChild("ExperimentConfig"))
 
 local CameraController = require(script.Parent:WaitForChild("CameraController"))
+local HudController = require(script.Parent:WaitForChild("HudController"))
+local PetSkillController = require(script.Parent:WaitForChild("PetSkillController"))
 local UiKit = require(script.Parent:WaitForChild("UiKit"))
 
 local KEY_RECALL = Enum.KeyCode.G
@@ -37,12 +48,13 @@ local MAX_DEAD_PETS = 6 -- more rows than this from the network = bad data, igno
 
 -- Look (cosmetic).
 local MARGIN = 20
--- The Pets menu button sits on the left edge (PetMenuController: x 10, 100 wide), so
--- the wave block starts to its right instead of on top of it.
-local LEFT = 130
+local TOP_GAP = 4 -- reference px between Roblox's top bar and the wave block
+local TOP_WIDTH = 460 -- the wave block's width (reference px)
+local RESERVE_GAP = 6 -- screen px between the wave block and the messages under it
 local WAVE_TEXT = 46
 local SUB_TEXT = 24
 local GOLD_TEXT = 28
+local GOLD_COLOR = Color3.fromHex("#ffd43b")
 local PANEL_TEXT = 22
 local CARD_SIZE = Vector2.new(250, 320)
 local CARD_GAP = 30
@@ -50,29 +62,13 @@ local CARD_TITLE = 30
 local CARD_BODY = 22
 local CARD_RARITY = 24
 local PICK_TITLE = 44
-local RARITY_COLORS: { [string]: { top: Color3, bottom: Color3, shadow: Color3 } } = {
-	Common = {
-		top = Color3.fromHex("#c9d3dd"),
-		bottom = Color3.fromHex("#8d9aa8"),
-		shadow = Color3.fromHex("#4a545e"),
-	},
-	Rare = { top = Color3.fromHex("#6ec3ff"), bottom = Color3.fromHex("#2f7dff"), shadow = Color3.fromHex("#16397a") },
-	Epic = { top = Color3.fromHex("#d39bff"), bottom = Color3.fromHex("#9b45f2"), shadow = Color3.fromHex("#4b1d7a") },
-	Legendary = {
-		top = Color3.fromHex("#ffe14d"),
-		bottom = Color3.fromHex("#ffb800"),
-		shadow = Color3.fromHex("#8a5a00"),
-	},
-}
+local PANEL_PAD = 30 -- reference px between the slate panel's rim and the cards
+local CARD_BACK_FILL = Color3.fromHex("#3b4158") -- the blank side of a card
+local CARD_BACK_MARK = 90 -- the "?" on it
 local GREEN = {
 	top = Color3.fromHex("#5dfe1f"),
 	bottom = Color3.fromHex("#2fd81a"),
 	shadow = Color3.fromHex("#13560a"),
-}
-local BLUE = {
-	top = Color3.fromHex("#6ec3ff"),
-	bottom = Color3.fromHex("#2f7dff"),
-	shadow = Color3.fromHex("#16397a"),
 }
 local GREY = {
 	top = Color3.fromHex("#9aa3ad"),
@@ -102,10 +98,11 @@ local state: State? = nil
 
 -- UI pieces (built in init).
 local gui: ScreenGui
+local topBlock: Frame
 local waveText: UiKit.Text
 local subText: UiKit.Text
 local goldText: UiKit.Text
-local recallButton: UiKit.DepthButton
+local goldHolder: Frame
 local reviveList: Frame
 local downText: UiKit.Text
 local perkScreen: Frame? = nil -- the cards on display, if any
@@ -200,18 +197,31 @@ local function closePerks()
 	end
 	perkScreen = nil
 	perkTimer = nil
-	CameraController.setMouseFree(false)
+	CameraController.setMouseFree("PerkPick", false)
+end
+
+-- The blank back of a perk card: covers the card's real face until it flips over.
+local function cardBack(card: UiKit.DepthButton): Frame
+	local back = UiKit.framed(card.visual, CARD_BACK_FILL)
+	back.Name = "Back"
+	back.Size = UDim2.fromScale(1, 1)
+	back.ZIndex = 5 -- above the face (siblings: ZIndexBehavior Sibling)
+	local mark = UiKit.text(back, "?", CARD_BACK_MARK)
+	mark.holder.Size = UDim2.fromScale(1, 1)
+	mark.label.TextColor3 = Color3.fromHex("#ffc93c") -- the panel's gold
+	return back
 end
 
 local function showPerks(offer: { string }, endsAt: number)
 	closePerks()
 	perkEndsAt = endsAt
+	local count = #offer
+	local cardsWidth = count * CARD_SIZE.X + (count - 1) * CARD_GAP
 	local holder = Instance.new("Frame")
 	holder.Name = "PerkPick"
 	holder.AnchorPoint = Vector2.new(0.5, 0.5)
-	holder.Position = UDim2.fromScale(0.5, 0.52)
-	local width = #offer * CARD_SIZE.X + (#offer - 1) * CARD_GAP
-	holder.Size = UDim2.fromOffset(width, CARD_SIZE.Y + 110)
+	holder.Position = UDim2.fromScale(0.5, 0.54)
+	holder.Size = UDim2.fromOffset(cardsWidth + 2 * PANEL_PAD, CARD_SIZE.Y + 110 + PANEL_PAD)
 	holder.BackgroundTransparency = 1
 	holder.Parent = gui
 	UiKit.autoScale(holder)
@@ -220,23 +230,30 @@ local function showPerks(offer: { string }, endsAt: number)
 	content.Size = UDim2.fromScale(1, 1)
 	content.BackgroundTransparency = 1
 	content.Parent = holder
+	local panel, body = UiKit.slatePanel(content)
+	panel.Size = UDim2.fromScale(1, 1)
 
-	local title = UiKit.text(content, "Pick a perk!", PICK_TITLE)
+	local title = UiKit.text(body, "Pick a perk!", PICK_TITLE)
 	title.holder.Size = UDim2.new(1, 0, 0, 56)
-	local timer = UiKit.text(content, "", SUB_TEXT)
+	title.holder.Position = UDim2.fromOffset(0, 8)
+	local timer = UiKit.text(body, "", SUB_TEXT)
 	timer.holder.Size = UDim2.new(1, 0, 0, 30)
-	timer.holder.Position = UDim2.fromOffset(0, 56)
+	timer.holder.Position = UDim2.fromOffset(0, 62)
 	perkTimer = timer
 
+	-- Cards start face down and turn over left to right once the panel has popped in.
+	local motion = ExperimentConfig.UiMotion
+	local firstFlip = if motion.PopIn.Enabled then motion.PopIn.Duration else 0
+	local left = (holder.Size.X.Offset - cardsWidth) / 2 - 6 -- body starts inside the 6 px rim
 	for i, id in offer do
 		local perk = WaveConfig.Perks[id]
 		if not perk then
 			continue -- unknown id from the network: skip that card
 		end
-		local look = RARITY_COLORS[perk.Rarity] or GREY
-		local card = UiKit.depthButton(content, "", CARD_TITLE, look)
+		local look = UiKit.RarityColors[perk.Rarity] or GREY
+		local card = UiKit.depthButton(body, "", CARD_TITLE, look)
 		card.button.Size = UDim2.fromOffset(CARD_SIZE.X, CARD_SIZE.Y)
-		card.button.Position = UDim2.fromOffset((i - 1) * (CARD_SIZE.X + CARD_GAP), 100)
+		card.button.Position = UDim2.fromOffset(left + (i - 1) * (CARD_SIZE.X + CARD_GAP), 100)
 		-- The card's words, laid out top to bottom on its face.
 		local rarity = UiKit.text(card.face, string.upper(perk.Rarity), CARD_RARITY)
 		rarity.holder.Size = UDim2.new(1, -20, 0, 34)
@@ -246,20 +263,30 @@ local function showPerks(offer: { string }, endsAt: number)
 		name.holder.Position = UDim2.fromOffset(10, 60)
 		name.label.TextWrapped = true
 		name.shadow.TextWrapped = true
-		local body = UiKit.text(card.face, perk.Description, CARD_BODY)
-		body.holder.Size = UDim2.new(1, -24, 0, 130)
-		body.holder.Position = UDim2.fromOffset(12, 150)
-		body.label.TextWrapped = true
-		body.shadow.TextWrapped = true
+		local text = UiKit.text(card.face, perk.Description, CARD_BODY)
+		text.holder.Size = UDim2.new(1, -24, 0, 130)
+		text.holder.Position = UDim2.fromOffset(12, 150)
+		text.label.TextWrapped = true
+		text.shadow.TextWrapped = true
+
+		-- Face down until it has flipped: a click on a blank card does nothing.
+		local revealed = false
+		local back = cardBack(card)
+		UiKit.flipReveal(card.visual, back, firstFlip + (i - 1) * motion.CardFlip.Gap, function()
+			revealed = true
+			UiKit.rarityFlair(card, perk.Rarity) -- Epic / Legendary shine
+		end)
 		local index = i
 		card.button.Activated:Connect(function()
-			Net.RequestPickPerk:FireServer(index)
+			if revealed then
+				Net.RequestPickPerk:FireServer(index)
+			end
 		end)
 	end
 	UiKit.popIn(content)
 	perkScreen = holder
 	-- Cards need clicking: free the mouse while they're up.
-	CameraController.setMouseFree(true)
+	CameraController.setMouseFree("PerkPick", true)
 end
 
 ---------------------------------------------------------------------------------------
@@ -334,21 +361,33 @@ end
 local function update()
 	local s = state
 	gui.Enabled = s ~= nil
+	goldHolder.Visible = s ~= nil -- lives in HudController's ScreenGui, not ours
 	updateSpectate(s)
+	-- Keep HudController's top-centre messages and boss bar clear of the wave block.
+	-- AbsoluteSize is in real screen pixels, so this follows the screen scale too.
+	HudController.setTopReserve(if s then topBlock.AbsolutePosition.Y + topBlock.AbsoluteSize.Y + RESERVE_GAP else 0)
 	if not s then
+		PetSkillController.setRecall(nil, false) -- out of the arena: no recall line
+		PetSkillController.setDeadPets({})
 		return
 	end
+	-- Dead pets stay on the pets' card, struck through, until revived.
+	local deadUids: { string } = {}
+	for _, pet in s.DeadPets do
+		table.insert(deadUids, pet.Uid)
+	end
+	PetSkillController.setDeadPets(deadUids)
 	local t = now()
 	UiKit.setText(waveText, if s.Wave > 0 then `WAVE {s.Wave}` else "WAVE ARENA")
 	UiKit.setText(subText, phaseLine(s, t))
 	UiKit.setText(goldText, `{s.Gold} gold`)
 
 	local cooldown = math.max(math.ceil(s.RecallReadyAt - t), 0)
-	local label = if s.Stowed then "Send out pets (G)" else "Recall pets (G)"
+	local label = if s.Stowed then "Send out pets" else "Recall pets"
 	if cooldown > 0 then
 		label = `{label} {cooldown}s`
 	end
-	UiKit.setText(recallButton.label, label)
+	PetSkillController.setRecall(label, cooldown > 0)
 	rebuildRevives(s)
 
 	local timer = perkTimer
@@ -367,46 +406,64 @@ local function buildHud()
 	screen.Name = "WaveHud"
 	screen.ResetOnSpawn = false
 	screen.DisplayOrder = 5 -- under the Pets menu (10)
+	-- Sibling: ZIndex only compares elements with the same parent (a card's blank back
+	-- covers just its own card).
+	screen.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	screen.Enabled = false
 	screen.Parent = player:WaitForChild("PlayerGui")
 	gui = screen
 
-	-- Top left: wave, phase line, gold.
+	-- Top centre: "WAVE 3", then the phase line under it.
+	local top = Instance.new("Frame")
+	top.Name = "WaveInfo"
+	top.AnchorPoint = Vector2.new(0.5, 0)
+	top.Position = UDim2.new(0.5, 0, 0, TOP_GAP)
+	top.Size = UDim2.fromOffset(TOP_WIDTH, 90)
+	top.BackgroundTransparency = 1
+	top.Parent = screen
+	UiKit.autoScale(top) -- scales around its anchor: the top centre stays put
+	topBlock = top
+	waveText = UiKit.text(top, "WAVE 1", WAVE_TEXT)
+	waveText.holder.Size = UDim2.new(1, 0, 0, 52)
+	subText = UiKit.text(top, "", SUB_TEXT)
+	subText.holder.Size = UDim2.new(1, 0, 0, 36)
+	subText.holder.Position = UDim2.fromOffset(0, 52)
+
+	-- Gold: coin + amount, sitting on the health bar's top-left corner. Parented to the
+	-- bar itself (HudController), so it follows the bar wherever the bar is resized.
+	local gold = Instance.new("Frame")
+	gold.Name = "ArenaGold"
+	gold.AnchorPoint = Vector2.new(0, 1) -- bottom-left corner on the bar's top-left
+	gold.Position = UDim2.new(0, 0, 0, -6)
+	gold.Size = UDim2.fromOffset(220, 34)
+	gold.BackgroundTransparency = 1
+	gold.Visible = false
+	gold.Parent = HudController.healthBar()
+	UiKit.autoScale(gold) -- scales around its anchor: stays on the bar's corner
+	local coin = UiKit.icon(gold, "Coin")
+	coin.Size = UDim2.fromOffset(30, 30)
+	coin.Position = UDim2.fromOffset(0, 2)
+	goldText = UiKit.text(gold, "0 gold", GOLD_TEXT, Enum.TextXAlignment.Left)
+	goldText.label.TextColor3 = GOLD_COLOR -- yellow, like the coin
+	goldText.holder.Size = UDim2.fromOffset(180, 34)
+	goldText.holder.Position = UDim2.fromOffset(36, 0)
+	goldHolder = gold
+
+	-- Left edge (the Pets menu button that used to sit there is hidden in the arena):
+	-- one revive button per fallen pet.
 	local corner = Instance.new("Frame")
-	corner.Name = "WaveInfo"
-	corner.Position = UDim2.fromOffset(LEFT, MARGIN)
+	corner.Name = "RevivePanel"
+	corner.Position = UDim2.fromOffset(MARGIN, MARGIN)
 	corner.Size = UDim2.fromOffset(320, 400)
 	corner.BackgroundTransparency = 1
 	corner.Parent = screen
 	UiKit.autoScale(corner)
-	waveText = UiKit.text(corner, "WAVE 1", WAVE_TEXT, Enum.TextXAlignment.Left)
-	waveText.holder.Size = UDim2.new(1, 0, 0, 52)
-	subText = UiKit.text(corner, "", SUB_TEXT, Enum.TextXAlignment.Left)
-	subText.holder.Size = UDim2.new(1, 0, 0, 30)
-	subText.holder.Position = UDim2.fromOffset(0, 52)
-	local coin = UiKit.icon(corner, "Coin")
-	coin.Size = UDim2.fromOffset(34, 34)
-	coin.Position = UDim2.fromOffset(0, 90)
-	goldText = UiKit.text(corner, "0 gold", GOLD_TEXT, Enum.TextXAlignment.Left)
-	goldText.holder.Size = UDim2.new(1, -42, 0, 36)
-	goldText.holder.Position = UDim2.fromOffset(42, 89)
-
-	-- Pets panel under it: recall, then one revive button per fallen pet.
-	local panel = Instance.new("Frame")
-	panel.Name = "Pets"
-	panel.Position = UDim2.fromOffset(0, 140)
-	panel.Size = UDim2.fromOffset(270, 260)
-	panel.BackgroundTransparency = 1
-	panel.Parent = corner
-	recallButton = UiKit.depthButton(panel, "Recall pets (G)", PANEL_TEXT, BLUE)
-	recallButton.button.Size = UDim2.fromOffset(260, 50)
-	recallButton.button.Activated:Connect(recall)
 	local list = Instance.new("Frame")
 	list.Name = "Revives"
-	list.Position = UDim2.fromOffset(0, 62)
-	list.Size = UDim2.fromOffset(270, 200)
+	list.Position = UDim2.fromOffset(0, 140)
+	list.Size = UDim2.fromOffset(270, 260)
 	list.BackgroundTransparency = 1
-	list.Parent = panel
+	list.Parent = corner
 	reviveList = list
 
 	-- "You're down" line, upper middle (under the top-centre messages).
@@ -424,6 +481,7 @@ end
 
 function WaveHudController.init()
 	buildHud()
+	PetSkillController.onRecall(recall) -- tapping the recall line on the pets' card
 	-- On a touch screen the Recall button (left) is the way in; G and D-pad up otherwise.
 	UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		if gameProcessed then

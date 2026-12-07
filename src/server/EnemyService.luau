@@ -136,6 +136,7 @@ type SpecialSpec = EnemyConfig.SpecialSpec
 export type SpawnOptions = {
 	aggroRange: number?, -- replaces the type's AggroRange
 	healthMultiplier: number?, -- on top of the party-size scaling
+	damageMultiplier: number?, -- every attack's damage (wave arena scaling, 2026-12-06)
 	petPenalty: number?, -- replaces EnemyConfig.PetTargetPenalty
 	owner: Model?, -- the enemy that summoned this one (Hive Mother), to count its adds
 }
@@ -1270,6 +1271,37 @@ local function swiftDef(def: EnemyDef): EnemyDef
 	return copy
 end
 
+-- A copy of `def` whose every attack deals `multiplier` times its damage (wave arena
+-- scaling): the normal hit, dash, shout, special, and the boss's slam and charge.
+local function damageScaledDef(def: EnemyDef, multiplier: number): EnemyDef
+	local copy = table.clone(def)
+	copy.Damage = def.Damage * multiplier
+	local dash = def.Dash
+	if dash then
+		local scaled = table.clone(dash)
+		scaled.Damage *= multiplier
+		copy.Dash = scaled
+	end
+	local special = def.Special
+	if special and special.Damage then
+		local scaled = table.clone(special)
+		scaled.Damage = (special.Damage :: number) * multiplier
+		copy.Special = scaled
+	end
+	local boss = def.Boss
+	if boss then
+		local scaled = table.clone(boss)
+		local slam = table.clone(boss.Slam)
+		slam.Damage *= multiplier
+		scaled.Slam = slam
+		local charge = table.clone(boss.Charge)
+		charge.Damage *= multiplier
+		scaled.Charge = charge
+		copy.Boss = scaled
+	end
+	return copy
+end
+
 -- Every living player (not spectating) and not-stowed pet within `radius` (flat) of
 -- `position`.
 function targetsWithin(position: Vector3, radius: number): { Target }
@@ -1332,6 +1364,10 @@ local function spawnOne(
 	end
 	local elite = if baseDef.Boss then nil else rollElite() -- the boss is special enough
 	local def: EnemyDef = if elite == "Swift" then swiftDef(baseDef) else baseDef
+	local damageMultiplier = options.damageMultiplier
+	if damageMultiplier and damageMultiplier ~= 1 then
+		def = damageScaledDef(def, damageMultiplier)
+	end
 	local eliteSettings = ExperimentConfig.Elites
 	local scale = if elite then def.Scale * eliteSettings.ScaleMultiplier else def.Scale
 
@@ -1391,6 +1427,10 @@ local function spawnOne(
 		model:SetAttribute("StaggerMax", staggerMax * multiplier)
 		model:SetAttribute("Stagger", 0)
 	end
+	-- Armour against bullets that miss the weak point (GunService reads it per hit).
+	if def.BodyArmor and def.BodyArmor > 0 then
+		model:SetAttribute("BodyArmor", math.clamp(def.BodyArmor, 0, 1))
+	end
 	if elite then
 		model:SetAttribute("Elite", elite)
 		if elite == "Shielded" then
@@ -1443,17 +1483,20 @@ local function spawnOne(
 				model:SetAttribute("Wings", true)
 			end
 			if look.Crystal then
+				-- bodyScale, not scale: the boss's rig was already grown by ScaleTo above,
+				-- so its core has to grow with it (Stone Warden weak point, 2026-12-06).
 				local crystal = Instance.new("Part")
 				crystal.Name = "Crystal"
-				crystal.Size = Vector3.new(0.8, 1.3, 0.8) * scale
+				crystal.Size = Vector3.new(0.8, 1.3, 0.8) * bodyScale
 				crystal.Color = CRYSTAL_COLOR
 				crystal.Material = Enum.Material.Neon
 				crystal.CanCollide = false
 				crystal.Massless = true
 				crystal.CFrame = upperTorso.CFrame
-					* CFrame.new(0, 0.2 * scale, upperTorso.Size.Z / 2 + 0.3 * scale)
+					* CFrame.new(0, 0.2 * bodyScale, upperTorso.Size.Z / 2 + 0.3 * bodyScale)
 					* CFrame.Angles(0, math.rad(45), math.rad(20))
-				crystal:SetAttribute("WeakPoint", true) -- GunService counts it as a headshot
+				-- GunService: a headshot for damage, skips BodyArmor, big stagger.
+				crystal:SetAttribute("WeakPoint", true)
 				local weld = Instance.new("WeldConstraint")
 				weld.Part0 = upperTorso
 				weld.Part1 = crystal

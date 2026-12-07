@@ -280,13 +280,13 @@ local function fireOnce(camera: Camera, t: number)
 	lastShotAt = t
 	bloom = GunRules.addBloom(bloom, GunConfig.Spread.PerShot, GunConfig.Spread.MaxBloom)
 
-	-- Recoil: a small kick up and a little sideways (less while aiming).
+	-- Recoil: a small, PREDICTABLE kick straight up (less while aiming). Playtest
+	-- 2026-12-06: random sideways jitter read as erratic, so it's 0 in GunConfig; the
+	-- code still supports it for experiments.
 	local recoil = GunConfig.Recoil
 	local multiplier = if isAiming() then recoil.AimMultiplier else 1
-	CameraController.kick(
-		recoil.Pitch * multiplier,
-		random:NextNumber(-recoil.YawJitter, recoil.YawJitter) * multiplier
-	)
+	local yaw = if recoil.YawJitter > 0 then random:NextNumber(-recoil.YawJitter, recoil.YawJitter) else 0
+	CameraController.kick(recoil.Pitch * multiplier, yaw * multiplier)
 
 	-- Our own tracer, right now: to whatever is under the crosshair on OUR screen.
 	local muzzle = muzzlePosition()
@@ -429,8 +429,6 @@ local function setActive(on: boolean)
 	if gui then
 		gui.Enabled = on
 	end
-	-- The crosshair replaces the mouse cursor (the mouse is locked to the middle anyway).
-	UserInputService.MouseIconEnabled = not on
 	if on then
 		local magSize = gunStat("GunMagSize")
 		ammo = if magSize then magSize else 0
@@ -444,8 +442,23 @@ local function step(dt: number)
 	-- doesn't jump in and out between lives. (No-op when it's already right.)
 	CameraController.setShooterMode(player:GetAttribute(Tags.InArena) == true)
 	setActive(shouldBeActive())
+	-- The crosshair replaces the mouse cursor while shooting, but a menu (perk cards,
+	-- shop, results) needs a VISIBLE cursor to click with. Set every frame, because
+	-- menus open and close on their own. (Fixed 2026-12-06: the cursor stayed hidden
+	-- under the perk cards, so they were clicked blind.)
+	local menuOpen = CameraController.isMouseFree()
+	UserInputService.MouseIconEnabled = not active or menuOpen
 	if not active then
 		return
+	end
+	if menuOpen then
+		-- No shooting while a menu is up: a held trigger or aim is dropped so it can't
+		-- keep firing behind the cards.
+		triggerHeld = false
+		if aimHeld then
+			aimHeld = false
+			CameraController.setAiming(isAiming())
+		end
 	end
 	local camera = Workspace.CurrentCamera
 	if not camera then

@@ -2,8 +2,7 @@
 --[[
 	HudController (client, cosmetic): the gameplay HUD. A health bar at the bottom centre
 	of the screen, replacing Roblox's default top-right health bar, short top-centre
-	messages (HudController.showMessage, e.g. "You must be locked on..."), your coins at
-	the top right (the Coins Attribute DataService puts on your Player), and a big boss
+	messages (HudController.showMessage, e.g. "You must be locked on..."), and a big boss
 	health bar under the messages while a boss (an Enemy-tagged model with the Boss
 	Attribute) is alive (M5).
 
@@ -49,9 +48,6 @@ local MESSAGE_SECONDS = 2.5 -- how long a message stays before fading
 local MESSAGE_FADE = TweenInfo.new(0.4)
 local MESSAGE_COLOR = Color3.fromRGB(255, 225, 120)
 local MAX_NOTIFY_LENGTH = 200 -- longer server messages are ignored (a bad value, not text)
-local COINS_SIZE = Vector2.new(170, 32)
-local COINS_GAP = 12 -- pixels from the top-right corner
-local COINS_COLOR = Color3.fromRGB(255, 210, 70)
 local BOSS_BAR_TOP_GAP = 110 -- pixels from the top: under the message line
 local BOSS_BAR_WIDTH_SCALE = 0.5
 local BOSS_BAR_MAX_WIDTH = 640
@@ -70,7 +66,6 @@ local message: TextLabel
 local messageStroke: UIStroke
 local messageCount = 0 -- bumped per message, so an older message's timer can't hide a newer one
 local humanoidConnections: { RBXScriptConnection } = {}
-local coinsLabel: TextLabel
 local bossFrame: Frame
 local bossName: TextLabel
 local bossFill: Frame
@@ -148,24 +143,6 @@ local function build()
 	messageStroke.Thickness = 2
 	messageStroke.Parent = message
 
-	-- Coins, top right (under Roblox's own top-bar buttons on the right side).
-	coinsLabel = Instance.new("TextLabel")
-	coinsLabel.Name = "Coins"
-	coinsLabel.AnchorPoint = Vector2.new(1, 0)
-	coinsLabel.Position = UDim2.new(1, -COINS_GAP, 0, COINS_GAP)
-	coinsLabel.Size = UDim2.fromOffset(COINS_SIZE.X, COINS_SIZE.Y)
-	coinsLabel.BackgroundTransparency = 1
-	coinsLabel.Font = Enum.Font.FredokaOne
-	coinsLabel.TextScaled = true
-	coinsLabel.TextXAlignment = Enum.TextXAlignment.Right
-	coinsLabel.TextColor3 = COINS_COLOR
-	coinsLabel.Text = ""
-	coinsLabel.Parent = gui
-	local coinsStroke = Instance.new("UIStroke")
-	coinsStroke.Color = FRAME_COLOR
-	coinsStroke.Thickness = 2
-	coinsStroke.Parent = coinsLabel
-
 	-- Boss bar: name above a wide bar, hidden until a boss is alive.
 	bossFrame = Instance.new("Frame")
 	bossFrame.Name = "BossBar"
@@ -208,11 +185,6 @@ local function build()
 	gui.Parent = player:WaitForChild("PlayerGui")
 end
 
-local function showCoins()
-	local coins = player:GetAttribute("Coins")
-	coinsLabel.Text = if typeof(coins) == "number" then `{math.floor(coins)} coins` else ""
-end
-
 -- Every frame: the living boss (if any) and its health. A handful of tagged enemies at
 -- most, so scanning them is cheap.
 local function updateBossBar()
@@ -235,6 +207,23 @@ local function updateBossBar()
 		end
 	end
 	bossFrame.Visible = false
+end
+
+-- The health bar frame, so other HUD pieces can sit against it (the wave arena's gold
+-- sits on its top-left corner).
+function HudController.healthBar(): Frame
+	return fill.Parent :: Frame
+end
+
+-- Pushes the top-centre message and the boss bar down so their top is at least `pixels`
+-- (real screen px) from the top: the wave arena's wave block sits above them
+-- (WaveHudController calls this every frame; 0 = back to normal).
+function HudController.setTopReserve(pixels: number)
+	local messageTop = math.max(MESSAGE_TOP_GAP, pixels)
+	if message.Position.Y.Offset ~= messageTop then
+		message.Position = UDim2.new(0.5, 0, 0, messageTop)
+		bossFrame.Position = UDim2.new(0.5, 0, 0, messageTop + (BOSS_BAR_TOP_GAP - MESSAGE_TOP_GAP))
+	end
 end
 
 -- Shows `text` at the top centre for a few seconds, replacing any message already there.
@@ -308,8 +297,6 @@ function HudController.init()
 	if player.Character then
 		task.spawn(onCharacterAdded, player.Character)
 	end
-	player:GetAttributeChangedSignal("Coins"):Connect(showCoins)
-	showCoins()
 	RunService.Heartbeat:Connect(updateBossBar)
 end
 

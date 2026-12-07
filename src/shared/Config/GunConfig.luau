@@ -27,20 +27,36 @@ local GunConfig = {
 		Hip = 1.2, -- degrees of cone while NOT aiming and standing still
 		Aim = 0.3, -- while holding right-click (aim)
 		Moving = 1.0, -- added while walking/running
-		PerShot = 0.35, -- bloom added by each shot...
-		MaxBloom = 3, -- ...up to this much
+		-- Playtest 2026-12-06: bullets landing randomly read as "erratic", so bloom was
+		-- roughly halved (was 0.35 per shot, max 3).
+		PerShot = 0.18, -- bloom added by each shot...
+		MaxBloom = 1.5, -- ...up to this much
 		BloomRecovery = 6, -- degrees of bloom lost per second
 		AimBloomMultiplier = 0.5, -- aiming halves the bloom too
 	},
 
 	-- Recoil: each shot tips the camera up a little; it eases back down on its own.
-	-- User request: keep it mild.
+	-- User request: keep it mild, and (playtest 2026-12-06) predictable: straight up only,
+	-- so players learn to pull down against it. Random sideways jitter felt erratic.
 	Recoil = {
 		Pitch = 0.6, -- degrees up per shot
-		YawJitter = 0.2, -- up to this many degrees left or right, at random
+		YawJitter = 0, -- up to this many degrees left or right, at random (was 0.2)
 		MaxPitch = 5, -- the kick never builds up past this
 		Recovery = 9, -- how fast it eases back (higher = faster)
 		AimMultiplier = 0.6, -- aiming = 40% less kick
+	},
+
+	-- Stagger from bullets (playtest 2026-12-06: the rifle used the melee rate, ~2 stagger
+	-- per damage point, so 112 damage/s filled the boss's bar in ~1.3 s and it could be
+	-- stun-locked). These multiply ExperimentConfig.Stagger.FromPlayer per bullet.
+	--   Body       a normal hit: builds stagger slowly
+	--   WeakPoint  a glowing weak point (Moss Golem crystal, Stone Warden core): the
+	--              intended way to stagger. Plain headshots count as Body here.
+	-- With these numbers (no perks), steady fire fills the Warden's 300 bar in ~13 s on
+	-- the body, ~2.5 s on its core.
+	Stagger = {
+		Body = 0.1,
+		WeakPoint = 0.35,
 	},
 
 	-- The shooter camera (Risk of Rain 2 / Fortnite style over-the-shoulder view).

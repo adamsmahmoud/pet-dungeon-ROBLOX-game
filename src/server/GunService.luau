@@ -398,7 +398,12 @@ local function onKill(g: Gunner, position: Vector3)
 			if enemy:IsA("Model") and root and root:IsA("BasePart") then
 				if (root.Position - position).Magnitude <= radius then
 					-- One level only: a blast kill doesn't explode again (no chain reactions).
-					DamageService.hitEnemy(enemy, g.perks.KillExplode, "Player")
+					DamageService.hitEnemy(
+						enemy,
+						g.perks.KillExplode,
+						"Player",
+						{ staggerMultiplier = GunConfig.Stagger.Body } -- gun stagger rate, not melee
+					)
 				end
 			end
 		end
@@ -460,8 +465,11 @@ local function fire(g: Gunner, origin: Vector3, direction: Vector3)
 		marker = "Hit"
 	end
 	for _, hit in hits do
-		-- A weak point (the Moss Golem's crystal) counts as a headshot.
-		local headshot = hit.part.Name == "Head" or hit.part:GetAttribute("WeakPoint") == true
+		-- A weak point (the Moss Golem's crystal, the Stone Warden's core) counts as a
+		-- headshot for damage, and is the only place that gets past BodyArmor and builds
+		-- stagger fast (playtest 2026-12-06).
+		local weakPoint = hit.part:GetAttribute("WeakPoint") == true
+		local headshot = hit.part.Name == "Head" or weakPoint
 		local damage = GunRules.shotDamage(
 			rifle.Damage,
 			g.perks.Damage,
@@ -473,7 +481,14 @@ local function fire(g: Gunner, origin: Vector3, direction: Vector3)
 		)
 		-- No `attacker` option: that would trigger melee hit-stop and shake 8 times a
 		-- second. The hitmarker (GunHit) is the rifle's feedback instead.
-		local _, killed = DamageService.hitEnemy(hit.model, damage, "Player")
+		if not weakPoint then
+			local armor = hit.model:GetAttribute("BodyArmor")
+			if typeof(armor) == "number" then
+				damage *= 1 - math.clamp(armor, 0, 1)
+			end
+		end
+		local staggerRate = if weakPoint then GunConfig.Stagger.WeakPoint else GunConfig.Stagger.Body
+		local _, killed = DamageService.hitEnemy(hit.model, damage, "Player", { staggerMultiplier = staggerRate })
 		-- Your pets' passives ride on your bullets (ignite, chain lightning).
 		PetService.onBulletHit(g.player, hit.model, hit.position)
 		if killed then

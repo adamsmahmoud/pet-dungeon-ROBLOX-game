@@ -397,6 +397,9 @@ local function spawnPet(owner: Owner, uid: string)
 	model:SetAttribute("PetName", def.DisplayName)
 	model:SetAttribute("PetId", record.Id)
 	model:SetAttribute("OwnerId", owner.player.UserId)
+	-- Which owned pet this is: the client's pet card keeps a dead pet's row by matching it
+	-- with the wave state's DeadPets list (not secret: it's the owner's own pet id).
+	model:SetAttribute("Uid", uid)
 	applyLevel(pet, record.Xp)
 	if owner.stowed then
 		showStowed(pet, true) -- spawned (or revived) while the others are stowed

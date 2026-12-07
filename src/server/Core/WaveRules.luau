@@ -46,7 +46,8 @@ function WaveRules.enemyCount(wave: number, s: WaveSettings): number
 	return count
 end
 
--- Enemy health multiplier for wave `wave` (wave 1 = 1).
+-- Enemy multiplier for wave `wave` (wave 1 = 1), growing by `perWave` each wave. Used
+-- for health (HealthPerWave) and damage (DamagePerWave).
 function WaveRules.healthMultiplier(wave: number, perWave: number): number
 	return 1 + perWave * math.max(wave - 1, 0)
 end
@@ -167,6 +168,24 @@ function WaveRules.rollOffer(
 		table.insert(offer, pool[math.floor(rand() * #pool) + 1] or pool[#pool])
 	end
 	return offer
+end
+
+-- One shop visit's stock: every `always` id first, then `slots` ids rolled from
+-- `rarities` (id -> rarity, the items that CAN be rolled) exactly like a perk offer:
+-- a rarity per slot by `weights`, then an item of it not already in the stock.
+function WaveRules.rollShopStock(
+	always: { string },
+	rarities: { [string]: string },
+	rarityOrder: { string },
+	weights: { [string]: number },
+	slots: number,
+	rand: () -> number
+): { string }
+	local stock = table.clone(always)
+	for _, id in WaveRules.rollOffer(rarities, rarityOrder, weights, slots, rand) do
+		table.insert(stock, id)
+	end
+	return stock
 end
 
 -- The time ran out: which card (index) to pick for the player. The rarest card wins;

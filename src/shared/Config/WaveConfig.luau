@@ -35,7 +35,10 @@ export type Rarity = "Common" | "Rare" | "Epic" | "Legendary"
 --   Stats      adds `Stats` (PerkStats keys) to your totals, like a perk; can be bought
 --              again up to MaxBuys, each time for Price + PriceGrowth x (times bought)
 --   Heal       heals you to full health
---   PerkCrate  an extra perk pick, Rare or better (ShopCrateWeights)
+--   PerkCrate  an extra perk pick, rolled with CrateWeights (default ShopCrateWeights)
+-- Stock (2026-12-07): each shop visit shows the Always items plus ShopSlots items rolled
+-- by Rarity (ShopRarityWeights), the same way perk cards are rolled. So rare items are
+-- something you get lucky with and save gold for, not something on sale every time.
 -- One wave enemy type: from which wave, how often (relative weight), Pack = how many come
 -- together per draw (default 1), MaxPerWave = draw limit per wave (default none).
 export type RosterEntry = { Id: string, FromWave: number, Weight: number, Pack: number?, MaxPerWave: number? }
@@ -46,6 +49,9 @@ export type ShopItem = {
 	Name: string,
 	Description: string,
 	Kind: ShopItemKind,
+	Rarity: Rarity, -- how often it's rolled into the stock (and its card colour)
+	Always: boolean?, -- true = in every shop's stock, never rolled
+	CrateWeights: { [string]: number }?, -- PerkCrate only: rarity weights of its cards
 	Price: number, -- gold
 	PriceGrowth: number, -- gold added per earlier purchase of this item
 	MaxBuys: number, -- per run
@@ -165,7 +171,10 @@ local WaveConfig = {
 	BaseEnemies = 4,
 	EnemiesPerWave = 2,
 	MaxEnemies = 30, -- past this, waves only get tougher, not bigger (server performance)
-	HealthPerWave = 0.12, -- +12% enemy health for every wave after the first
+	-- Playtest 2026-12-06: waves felt easy until ~wave 13, so enemies now scale faster
+	-- (health was +12% per wave) and hit harder too (damage didn't scale before).
+	HealthPerWave = 0.18, -- +18% enemy health for every wave after the first
+	DamagePerWave = 0.06, -- +6% enemy damage for every wave after the first (wave 11 = x1.6)
 	BossEvery = 5, -- every 5th wave adds the Stone Warden
 	BossWaveEnemyFraction = 0.5, -- a boss wave has only this share of the normal enemies
 	BossId = "Warden",
@@ -190,7 +199,9 @@ local WaveConfig = {
 	EnemyAggroRange = 1000,
 	-- Enemies attack a pet only if it's this many studs CLOSER than the nearest player,
 	-- so pets get hit when they're in an enemy's face, not as the default target.
-	PetTargetPenalty = 15,
+	-- Playtest 2026-12-06: pets tanked too much (was 15); now a pet that dives into a
+	-- crowd gets swarmed.
+	PetTargetPenalty = 6,
 	-- Enemies appear at the arena's spawn markers that are this far from every player.
 	MinSpawnDistance = 40,
 	MaxSpawnDistance = 160,
@@ -203,14 +214,18 @@ local WaveConfig = {
 	ReviveCost = 60, -- gold to bring one fallen pet back
 
 	-- Pets in the arena.
-	PetHealthMultiplier = 1.5, -- tougher than in the dungeon (before Thick Fur perks)
+	-- Was 1.5 (tougher than in the dungeon); playtest 2026-12-06: pets soaked too many hits.
+	PetHealthMultiplier = 1.0, -- before Thick Fur perks and Pet Treats
 	RecallCooldown = 5, -- seconds between G presses (stow / send out)
 
 	-- Perk pick between waves.
 	PerkChoices = 3,
 	PerkPickTime = 30, -- seconds; then the best rarity offered is picked for you
-	-- How likely each rarity is, per card (relative weights).
-	RarityWeights = { Common = 60, Rare = 27, Epic = 10, Legendary = 3 },
+	-- How likely each rarity is, per card (relative weights). Playtest 2026-12-06: Epics
+	-- and Legendaries came too often (was 60/27/10/3: ~1 offer in 3 had one). Now about 1
+	-- offer in 6 has an Epic or better and ~1 in 35 a Legendary; the shop's Perk Crate
+	-- (ShopCrateWeights) is the way to go looking for them.
+	RarityWeights = { Common = 68, Rare = 26, Epic = 5, Legendary = 1 },
 	RarityOrder = { "Common", "Rare", "Epic", "Legendary" }, -- worst to best
 	NthShotEvery = 5, -- the "Fifth Shot" perk's N
 	KillExplodeRadius = 8, -- studs
@@ -223,13 +238,33 @@ local WaveConfig = {
 	ShopReach = 16, -- studs from the stall a player must be to buy (checked by the server)
 	-- Perk Crate card odds: never Common.
 	ShopCrateWeights = { Common = 0, Rare = 70, Epic = 24, Legendary = 6 },
-	-- Prices assume ~200 gold by the first shop (waves 1-5 pay 30+35+40+45+50).
+	-- The stock: the Always items (Med Kit) plus this many rolled items per shop visit.
+	ShopSlots = 3,
+	-- How likely each rarity is per rolled slot (relative weights). With 3 slots: about
+	-- 2 shops in 5 have an Epic or better, about 1 in 11 a Legendary.
+	ShopRarityWeights = { Common = 55, Rare = 30, Epic = 12, Legendary = 3 },
+	-- Prices assume ~200 gold by the first shop (waves 1-5 pay 30+35+40+45+50) and ~525
+	-- by the second if you saved: Legendaries take saving up.
 	ShopItems = {
+		-- Common
+		{
+			Id = "MedKit",
+			Name = "Med Kit",
+			Description = "Heal to full health",
+			Kind = "Heal",
+			Rarity = "Common",
+			Always = true, -- healing is what the shop is mostly for: always on sale
+			Price = 40,
+			PriceGrowth = 0,
+			MaxBuys = 99,
+			Stats = {},
+		},
 		{
 			Id = "TuneUp",
 			Name = "Rifle Tune-Up",
 			Description = "+10% gun damage",
 			Kind = "Stats",
+			Rarity = "Common",
 			Price = 80,
 			PriceGrowth = 40,
 			MaxBuys = 5,
@@ -240,30 +275,93 @@ local WaveConfig = {
 			Name = "Pet Treat",
 			Description = "+15% pet damage and health",
 			Kind = "Stats",
+			Rarity = "Common",
 			Price = 70,
 			PriceGrowth = 35,
 			MaxBuys = 5,
 			Stats = { PetDamage = 0.15, PetHealth = 0.15 },
 		},
 		{
-			Id = "MedKit",
-			Name = "Med Kit",
-			Description = "Heal to full health",
-			Kind = "Heal",
-			Price = 40,
-			PriceGrowth = 0,
-			MaxBuys = 99,
-			Stats = {},
+			Id = "AmmoPouch",
+			Name = "Ammo Pouch",
+			Description = "+8 bullets per magazine",
+			Kind = "Stats",
+			Rarity = "Common",
+			Price = 60,
+			PriceGrowth = 30,
+			MaxBuys = 3,
+			Stats = { MagSize = 8 },
 		},
+		-- Rare
 		{
 			Id = "PerkCrate",
 			Name = "Perk Crate",
 			Description = "Pick an extra perk: Rare or better",
 			Kind = "PerkCrate",
+			Rarity = "Rare",
 			Price = 150,
 			PriceGrowth = 75,
 			MaxBuys = 3,
 			Stats = {},
+		},
+		{
+			Id = "HollowPoints",
+			Name = "Hollow Points",
+			Description = "Headshots +0.5x damage, +5% gun damage",
+			Kind = "Stats",
+			Rarity = "Rare",
+			Price = 130,
+			PriceGrowth = 65,
+			MaxBuys = 2,
+			Stats = { Headshot = 0.5, Damage = 0.05 },
+		},
+		-- Epic
+		{
+			Id = "EpicCrate",
+			Name = "Epic Crate",
+			Description = "Pick an extra perk: Epic or better",
+			Kind = "PerkCrate",
+			Rarity = "Epic",
+			Price = 280,
+			PriceGrowth = 0,
+			MaxBuys = 1,
+			Stats = {},
+			CrateWeights = { Common = 0, Rare = 0, Epic = 85, Legendary = 15 },
+		},
+		{
+			Id = "AlphaCollar",
+			Name = "Alpha Collar",
+			Description = "+40% pet damage and health",
+			Kind = "Stats",
+			Rarity = "Epic",
+			Price = 240,
+			PriceGrowth = 0,
+			MaxBuys = 1,
+			Stats = { PetDamage = 0.40, PetHealth = 0.40 },
+		},
+		-- Legendary
+		{
+			Id = "GoldenRifle",
+			Name = "Golden Rifle",
+			Description = "+30% gun damage, +15% fire rate",
+			Kind = "Stats",
+			Rarity = "Legendary",
+			Price = 400,
+			PriceGrowth = 0,
+			MaxBuys = 1,
+			Stats = { Damage = 0.30, FireRate = 0.15 },
+		},
+		{
+			Id = "LegendCrate",
+			Name = "Legend Crate",
+			Description = "Pick a Legendary perk",
+			Kind = "PerkCrate",
+			Rarity = "Legendary",
+			Price = 450,
+			PriceGrowth = 0,
+			MaxBuys = 1,
+			Stats = {},
+			CrateWeights = { Common = 0, Rare = 0, Epic = 0, Legendary = 1 },
 		},
 	} :: { ShopItem },
 

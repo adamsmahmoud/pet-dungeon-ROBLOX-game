@@ -10,6 +10,12 @@
 local CharacterConfig = {
 	Health = {
 		Max = 100,
+		-- Our own regen replaces Roblox's default one (1% of max health per second, any
+		-- time), which playtesting (2026-12-06) found too fast: sprinting away from a
+		-- crowd gave back 10-15 health. Now it waits RegenDelay seconds after the last
+		-- hit, then heals slowly. Applies everywhere (dungeon and wave arena).
+		RegenPerSecond = 0.5,
+		RegenDelay = 5, -- seconds without taking damage before regen starts
 	},
 
 	Movement = {

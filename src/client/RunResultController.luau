@@ -4,7 +4,8 @@
 	2026-12-06 from the ui-mockup specs ui-mockups/RunResult_Defeated.json and
 	RunResult_Victory.json, Figma "Dungeon Critters UI").
 
-	  Died     "Defeated" on a coral panel: time, rooms cleared, enemies defeated, and a
+	  Died     "Defeated" on a dusky slate panel (was coral with a gold rim until the
+	           2026-12-06 playtest: the gold felt out of place on a loss): time, rooms cleared, enemies defeated, and a
 	           "Back to hub" button that just closes it (you've already respawned in the hub).
 	  Cleared  "Victory!" on a yellow panel: the same numbers plus the chest's rewards
 	           (coins and pet XP). "Back to hub" asks the server to send you home
@@ -17,13 +18,14 @@
 
 	The server decides the outcome and the numbers (Net.RunResult); this only draws them.
 	Values from the network are checked before use, and a bad one shows as 0.
-	While the screen is up the mouse is freed (CameraController.setMouseFree), or the
+	While the screen is up the mouse is freed (CameraController.setMouseFree, Enter also works), or the
 	always-on shift-lock would keep the cursor stuck in the middle and the button could
 	never be clicked.
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Net = require(Shared:WaitForChild("Net"))
@@ -43,10 +45,10 @@ type Theme = {
 }
 local DEFEATED: Theme = {
 	title = "Defeated",
-	top = Color3.fromHex("#ff8a78"),
-	bottom = Color3.fromHex("#ff4b4b"),
-	rim = Color3.fromHex("#bb7b0a"),
-	row = Color3.fromHex("#b8272f"),
+	top = Color3.fromHex("#6b7290"),
+	bottom = Color3.fromHex("#40455e"),
+	rim = Color3.fromHex("#a8384a"), -- a muted red band: a loss, but no gold
+	row = Color3.fromHex("#2e3245"),
 }
 local VICTORY: Theme = {
 	title = "Victory!",
@@ -74,10 +76,13 @@ local BUTTON_DEPTH = 7.68 -- the dark strip under the button's face
 local BUTTON_TEXT_SIZE = 38
 local BUTTON_TEXT = "Back to hub"
 local MAX_NUMBER = 1e7 -- anything bigger from the network is a bad value
+-- Keys that press "Back to hub" too (a mouse isn't the only way out: lesson LES-2026-023).
+local BACK_KEYS = { Enum.KeyCode.Return, Enum.KeyCode.KeypadEnter, Enum.KeyCode.ButtonA }
 
 local RunResultController = {}
 
 local gui: ScreenGui? = nil -- the screen on display, if any
+local goBack: (() -> ())? = nil -- what "Back to hub" does on the screen on display
 local removeBlur: (() -> ())? = nil
 
 -- A number field from the server's stats table, or 0 if missing or bad.
@@ -90,6 +95,7 @@ local function field(stats: { [unknown]: unknown }, key: string): number
 end
 
 local function close()
+	goBack = nil
 	if gui then
 		gui:Destroy()
 		gui = nil
@@ -98,7 +104,7 @@ local function close()
 		removeBlur()
 		removeBlur = nil
 	end
-	CameraController.setMouseFree(false)
+	CameraController.setMouseFree("RunResult", false)
 end
 
 local function formatTime(seconds: number): string
@@ -198,13 +204,15 @@ local function backButton(parent: Instance, panelHeight: number, died: boolean)
 	UiKit.squish(button, visual)
 	UiKit.shine(face)
 
-	-- Activated = a click OR a tap, so this works on mobile too.
-	button.Activated:Connect(function()
+	-- Activated = a click OR a tap, so this works on mobile too; Enter does the same.
+	local function back()
 		if not died then
 			Net.RequestLeaveRun:FireServer() -- the server sends you home
 		end
 		close()
-	end)
+	end
+	button.Activated:Connect(back)
+	goBack = back
 end
 
 local function show(outcome: "Died" | "Cleared", stats: { [unknown]: unknown })
@@ -311,7 +319,7 @@ local function show(outcome: "Died" | "Cleared", stats: { [unknown]: unknown })
 
 	screen.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
 	gui = screen
-	CameraController.setMouseFree(true)
+	CameraController.setMouseFree("RunResult", true)
 	removeBlur = UiKit.blur()
 	UiKit.popIn(content)
 
@@ -334,6 +342,16 @@ local function show(outcome: "Died" | "Cleared", stats: { [unknown]: unknown })
 end
 
 function RunResultController.init()
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		-- gameProcessed = typing in chat: Enter there sends the message, not this.
+		if gameProcessed or not table.find(BACK_KEYS, input.KeyCode) then
+			return
+		end
+		local action = goBack
+		if action then
+			action()
+		end
+	end)
 	Net.RunResult.OnClientEvent:Connect(function(outcome: unknown, stats: unknown)
 		if (outcome ~= "Died" and outcome ~= "Cleared") or typeof(stats) ~= "table" then
 			return

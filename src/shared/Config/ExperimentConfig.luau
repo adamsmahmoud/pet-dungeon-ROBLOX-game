@@ -250,6 +250,19 @@ local ExperimentConfig = {
 		IdleShine = { Enabled = true, Every = 2.5, Duration = 0.6 },
 		-- The game behind the results screen blurs (BlurEffect.Size).
 		Blur = { Enabled = true, Size = 14, Duration = 0.4 },
+		-- Perk cards turn over one after another, from a blank back to the perk
+		-- (2026-12-07). Flip = seconds per card (half to edge-on, half back), Gap =
+		-- seconds between cards, after the panel's pop-in.
+		-- Gap was 0.25; 2026-12-07: slower, so each reveal lands on its own.
+		CardFlip = { Enabled = true, Flip = 0.35, Gap = 0.55 },
+		-- Rarer perk cards and shop items shine more (2026-12-07). Every = seconds between
+		-- light sweeps (lower = more often), Strength = how bright the band is (0-1),
+		-- Glow = a pulsing golden outline around the card.
+		RarityShine = {
+			Enabled = true,
+			Epic = { Every = 2.4, Strength = 0.45, Glow = false },
+			Legendary = { Every = 1.1, Strength = 0.75, Glow = true },
+		},
 	},
 }
 

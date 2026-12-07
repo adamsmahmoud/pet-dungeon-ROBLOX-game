@@ -137,7 +137,9 @@ export type LookSpec = {
 	Hover: number?,
 	Wings: boolean?, -- two wings the clients flap (EffectsController)
 	WidthScale: number?, -- times its body width (a fat Bloat Tick)
-	Crystal: boolean?, -- a glowing crystal on its back: a weak point (counts as a headshot)
+	-- A glowing crystal on its back: a weak point. Bullets that hit it count as a headshot
+	-- for damage, skip BodyArmor, and build stagger much faster (GunConfig.Stagger).
+	Crystal: boolean?,
 	Light: Color3?, -- a glow around it
 }
 
@@ -162,6 +164,9 @@ export type EnemyDef = {
 	Projectile: ProjectileSpec?,
 	SplitInto: SplitSpec?,
 	Look: LookSpec?,
+	-- Fraction of BULLET damage blocked unless the bullet hits the weak point (Look.Crystal):
+	-- 0.75 = body shots deal only 25%. Pets' hits ignore it (they can't aim).
+	BodyArmor: number?,
 }
 
 local Enemies: { [string]: EnemyDef } = {
@@ -252,11 +257,14 @@ local Enemies: { [string]: EnemyDef } = {
 			EnragedWindup = 0.8,
 			EnragedCooldown = 0.75,
 		},
+		-- Playtest 2026-12-06: a glowing core on its back. Shooting it is the real way to
+		-- stagger the boss; body shots still build stagger, just slowly (GunConfig.Stagger).
+		Look = { Crystal = true },
 	},
 
 	-- EXPERIMENT wave enemies (2026-12-06): a TEST of the user's picks, not final.
 	-- Numbers assume the rifle's ~112 damage/s (14 x 8): a Nibbler dies to 2 bullets, a
-	-- Moss Golem takes ~4 s of steady fire (less through its crystal).
+	-- Moss Golem takes ~3.3 s of steady fire on its crystal, ~20 s on its armoured body.
 	Nibbler = { -- swarm fodder: comes in packs (WaveConfig Roster Pack)
 		DisplayName = "Nibbler",
 		Kind = "Melee",
@@ -305,24 +313,29 @@ local Enemies: { [string]: EnemyDef } = {
 		Kind = "Melee",
 		Color = Color3.fromRGB(80, 110, 70),
 		Scale = 1.6,
-		MaxHealth = 420,
-		WalkSpeed = 8,
+		-- Playtest 2026-12-06: too easy, shooting it anywhere worked. Now armoured (body
+		-- shots deal 25%), tougher and hits harder: flank it (or let pets hold its
+		-- attention) and shoot the crystal. Was: 420 health, speed 8, 16 damage, 1.8 s
+		-- cooldown, beam 24 damage every 7 s.
+		MaxHealth = 550,
+		WalkSpeed = 10,
 		AggroRange = 70,
-		Damage = 16,
+		Damage = 24,
 		AttackRange = 7,
 		AttackWindup = 0.9,
-		AttackCooldown = 1.8,
+		AttackCooldown = 1.4,
 		Special = {
 			Kind = "Beam",
 			MinRange = 10,
 			MaxRange = 45,
-			Windup = 1.4,
-			Cooldown = 7,
+			Windup = 1.2,
+			Cooldown = 5,
 			Length = 50,
 			Width = 5,
-			Damage = 24,
+			Damage = 35,
 		},
 		Look = { Crystal = true },
+		BodyArmor = 0.75,
 	},
 	BlinkImp = { -- teleports behind you, then strikes
 		DisplayName = "Blink Imp",

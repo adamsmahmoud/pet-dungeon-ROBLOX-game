@@ -222,6 +222,20 @@ test("a crate never offers a common", function()
 	end
 end)
 
+test("shop stock: always items first, then rolled items without repeats", function()
+	-- Rolls of 0 = always Common, always the first Common left.
+	local stock = WaveRules.rollShopStock({ "Med" }, RARITIES, ORDER, WEIGHTS, 2, sequence({ 0 }))
+	eq(#stock, 3, "1 always + 2 rolled")
+	eq(stock[1], "Med", "always item first")
+	eq(stock[2], "C1", "first common")
+	eq(stock[3], "C2", "second common, not C1 again")
+end)
+
+test("shop stock: a high roll can bring a legendary", function()
+	local stock = WaveRules.rollShopStock({}, RARITIES, ORDER, WEIGHTS, 1, sequence({ 0.999, 0 }))
+	eq(stock[1], "L1", "legendary")
+end)
+
 print(`{passed} passed, {failed} failed`)
 if failed > 0 then
 	error("WaveRules tests failed")

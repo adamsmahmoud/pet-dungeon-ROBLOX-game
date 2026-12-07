@@ -89,6 +89,9 @@ type Fighter = {
 	charging: boolean,
 	chargeStartedAt: number,
 	heavyReadyAt: number,
+	-- Health regen (CharacterConfig.Health): regen waits for a quiet spell after a hit.
+	lastHurtAt: number,
+	lastHealth: number,
 
 	connections: { RBXScriptConnection },
 }
@@ -627,9 +630,24 @@ local function onCharacterAdded(player: Player, character: Model)
 		charging = false,
 		chargeStartedAt = 0,
 		heavyReadyAt = 0,
+		lastHurtAt = 0,
+		lastHealth = CharacterConfig.Health.Max,
 		connections = {},
 	}
 	fighters[player] = f
+
+	-- Roblox puts a Script called "Health" into every character: its built-in regen
+	-- (1% of max health per second). It's removed so ours (update, below) is the only
+	-- one. Checked now and for anything added later, in case it arrives after us.
+	local function removeDefaultRegen(child: Instance)
+		if child.Name == "Health" and child:IsA("Script") then
+			child:Destroy()
+		end
+	end
+	for _, child in character:GetChildren() do
+		removeDefaultRegen(child)
+	end
+	table.insert(f.connections, character.ChildAdded:Connect(removeDefaultRegen))
 
 	humanoid.MaxHealth = CharacterConfig.Health.Max
 	humanoid.Health = CharacterConfig.Health.Max
@@ -656,6 +674,16 @@ local function onCharacterAdded(player: Player, character: Model)
 			unregister(f)
 		end)
 	)
+	-- Any drop in health counts as a hit and restarts the regen delay.
+	table.insert(
+		f.connections,
+		humanoid.HealthChanged:Connect(function(health: number)
+			if health < f.lastHealth then
+				f.lastHurtAt = now()
+			end
+			f.lastHealth = health
+		end)
+	)
 	table.insert(
 		f.connections,
 		character.AncestryChanged:Connect(function()
@@ -671,13 +699,19 @@ end
 -- its own movement; lesson from combat-game).
 ---------------------------------------------------------------------------------------
 
-local function update()
+local function update(dt: number)
 	local t = now()
 	local movement = CharacterConfig.Movement
 	local heavy = ExperimentConfig.HeavyAttack
+	local regen = CharacterConfig.Health
 	for _, f in fighters do
 		if not f.alive then
 			continue
+		end
+		-- Slow regen, only after RegenDelay seconds without being hurt.
+		local humanoid = f.humanoid
+		if humanoid.Health > 0 and humanoid.Health < humanoid.MaxHealth and t - f.lastHurtAt >= regen.RegenDelay then
+			humanoid.Health = math.min(humanoid.Health + regen.RegenPerSecond * dt, humanoid.MaxHealth)
 		end
 		-- Held the heavy too long: it swings on its own (so nobody walks around charged).
 		if f.charging and t - f.chargeStartedAt >= heavy.MaxHold then

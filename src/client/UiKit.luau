@@ -18,7 +18,10 @@
   depthButton  a gradient button on a darker strip, so it looks pressable
 
 	Motion (each can be switched off in ExperimentConfig.UiMotion):
-	  popIn, countUp, squish, shine (see each function).
+	  popIn, countUp, squish, shine, rarityFlair, flipReveal (see each function).
+
+	Shared looks (2026-12-07): RarityColors (Common grey .. Legendary gold, used by the perk
+	cards and the shop) and slatePanel (dark slate with a gold rim: perk pick, shop).
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -69,6 +72,22 @@ function UiKit.autoScale(object: GuiObject): UIScale
 	end
 	return scale
 end
+
+-- The card colours for each rarity (perk cards, shop items): a ButtonLook each.
+UiKit.RarityColors = {
+	Common = {
+		top = Color3.fromHex("#c9d3dd"),
+		bottom = Color3.fromHex("#8d9aa8"),
+		shadow = Color3.fromHex("#4a545e"),
+	},
+	Rare = { top = Color3.fromHex("#6ec3ff"), bottom = Color3.fromHex("#2f7dff"), shadow = Color3.fromHex("#16397a") },
+	Epic = { top = Color3.fromHex("#d39bff"), bottom = Color3.fromHex("#9b45f2"), shadow = Color3.fromHex("#4b1d7a") },
+	Legendary = {
+		top = Color3.fromHex("#ffe14d"),
+		bottom = Color3.fromHex("#ffb800"),
+		shadow = Color3.fromHex("#8a5a00"),
+	},
+}
 
 export type Text = {
 	holder: Frame, -- position and size this
@@ -170,6 +189,40 @@ function UiKit.framed(parent: Instance, fill: Color3, fillBottom: Color3?, radiu
 	end
 	frame.Parent = parent
 	return frame
+end
+
+-- Slate panel with a gold rim (perk pick, shop). Built like the results panel: the
+-- black outline, a gold band, a thin black line, then the slate body. Returns the outer
+-- frame (position and size it) and the body (put the contents there; it fills the
+-- inside of the rim).
+-- Darkened 2026-12-07 (was #525a75 -> #2f3447): the cards stand out more on it.
+local SLATE_TOP = Color3.fromHex("#2c3142")
+local SLATE_BOTTOM = Color3.fromHex("#161924")
+local GOLD_RIM = Color3.fromHex("#ffc93c")
+local PANEL_RIM = 6 -- reference px of gold band
+function UiKit.slatePanel(parent: Instance): (Frame, Frame)
+	local outer = UiKit.framed(parent, GOLD_RIM)
+	outer.Name = "SlatePanel"
+	local body = Instance.new("Frame")
+	body.Name = "Body"
+	body.Position = UDim2.fromOffset(PANEL_RIM, PANEL_RIM)
+	body.Size = UDim2.new(1, -2 * PANEL_RIM, 1, -2 * PANEL_RIM)
+	body.BackgroundColor3 = Color3.new(1, 1, 1) -- the gradient supplies the colour
+	body.BorderSizePixel = 0
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, RADIUS - 3)
+	corner.Parent = body
+	local line = Instance.new("UIStroke")
+	line.Color = OUTLINE
+	line.Thickness = 1.3
+	line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	line.Parent = body
+	local gradient = Instance.new("UIGradient")
+	gradient.Color = ColorSequence.new(SLATE_TOP, SLATE_BOTTOM)
+	gradient.Rotation = 90
+	gradient.Parent = body
+	body.Parent = outer
+	return outer, body
 end
 
 export type ButtonLook = {
@@ -329,10 +382,14 @@ function UiKit.squish(button: GuiButton, visual: GuiObject)
 end
 
 -- A light sweep crosses `face` (a rounded frame) every few seconds until it's destroyed.
-function UiKit.shine(face: GuiObject)
+-- `every` (seconds between sweeps) and `strength` (0-1 brightness of the band) default
+-- to ExperimentConfig.UiMotion.IdleShine; rarityFlair passes its own.
+function UiKit.shine(face: GuiObject, every: number?, strength: number?)
 	if not Motion.IdleShine.Enabled then
 		return
 	end
+	local band = 1 - math.clamp(strength or 0.45, 0, 1) -- transparency at the band's middle
+	local wait = every or Motion.IdleShine.Every
 	local sweep = Instance.new("Frame")
 	sweep.Name = "Shine"
 	sweep.Size = UDim2.fromScale(1, 1)
@@ -349,7 +406,7 @@ function UiKit.shine(face: GuiObject)
 	gradient.Transparency = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 1),
 		NumberSequenceKeypoint.new(0.42, 1),
-		NumberSequenceKeypoint.new(0.5, 0.55),
+		NumberSequenceKeypoint.new(0.5, band),
 		NumberSequenceKeypoint.new(0.58, 1),
 		NumberSequenceKeypoint.new(1, 1),
 	})
@@ -361,7 +418,85 @@ function UiKit.shine(face: GuiObject)
 		while sweep.Parent do
 			gradient.Offset = Vector2.new(-1, 0)
 			TweenService:Create(gradient, sweepTween, { Offset = Vector2.new(1, 0) }):Play()
-			task.wait(Motion.IdleShine.Every)
+			task.wait(wait)
+		end
+	end)
+end
+
+-- Rarity flair on a depthButton card (perk cards, shop items): Epic gets a light sweep,
+-- Legendary a brighter, more frequent sweep plus a pulsing golden glow around the card
+-- (ExperimentConfig.UiMotion.RarityShine). Common and Rare: nothing. Everything made
+-- here lives inside the card, so it goes away with it.
+function UiKit.rarityFlair(card: DepthButton, rarity: string)
+	local settings = Motion.RarityShine
+	if not settings.Enabled then
+		return
+	end
+	local flair = if rarity == "Legendary" then settings.Legendary elseif rarity == "Epic" then settings.Epic else nil
+	if not flair then
+		return
+	end
+	UiKit.shine(card.face, flair.Every, flair.Strength)
+	if flair.Glow then
+		-- A rounded outline a little outside the card, behind it, fading in and out.
+		local glow = Instance.new("Frame")
+		glow.Name = "Glow"
+		glow.AnchorPoint = Vector2.new(0.5, 0.5)
+		glow.Position = UDim2.fromScale(0.5, 0.5)
+		glow.Size = UDim2.new(1, 12, 1, 12)
+		glow.BackgroundTransparency = 1
+		glow.ZIndex = 0 -- behind the card's own frames
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, RADIUS + 4)
+		corner.Parent = glow
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromHex("#ffe680")
+		stroke.Thickness = 5
+		stroke.Transparency = 0.7
+		stroke.Parent = glow
+		glow.Parent = card.visual
+		local pulse = TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true)
+		TweenService:Create(stroke, pulse, { Transparency = 0.05 }):Play()
+	end
+end
+
+-- A card turns over: after `delay` seconds `visual` narrows to edge-on, `back` (a cover
+-- drawn on top of the card's real face) is hidden, and it widens again showing the
+-- front. Roblox UI is flat, so the "turn" is the width shrinking and growing, which
+-- reads as a flip. `onRevealed` runs once the front is fully showing (also right away
+-- when CardFlip is off). Safe if the card is destroyed meanwhile.
+function UiKit.flipReveal(visual: GuiObject, back: GuiObject, delay: number, onRevealed: () -> ())
+	local settings = Motion.CardFlip
+	if not settings.Enabled then
+		back.Visible = false
+		onRevealed()
+		return
+	end
+	local half = settings.Flip / 2
+	task.delay(delay, function()
+		if not visual.Parent then
+			return
+		end
+		local close = TweenService:Create(
+			visual,
+			TweenInfo.new(half, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{ Size = UDim2.fromScale(0, 1) }
+		)
+		close:Play()
+		close.Completed:Wait()
+		if not visual.Parent then
+			return
+		end
+		back.Visible = false
+		local open = TweenService:Create(
+			visual,
+			TweenInfo.new(half, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			{ Size = UDim2.fromScale(1, 1) }
+		)
+		open:Play()
+		open.Completed:Wait()
+		if visual.Parent then
+			onRevealed()
 		end
 	end)
 end

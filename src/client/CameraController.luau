@@ -15,7 +15,10 @@
 	   so moving the mouse turns the camera, like Roblox's Shift-lock. (Roblox's own
 	   Shift-lock toggle is disabled in default.project.json; Shift is sprint here.)
 	   A menu that needs clicking (the pets menu) frees the mouse while it's open with
-	   CameraController.setMouseFree(true), or its buttons could never be clicked.
+	   CameraController.setMouseFree("PetMenu", true), or its buttons could never be clicked.
+	   Each menu frees it under its OWN name and the mouse stays free while ANY name is
+	   still on (fixed 2026-12-06: with one shared true/false, the wave HUD closing its perk
+	   cards at the end of a run re-locked the mouse under the result screen).
 
 	2. Shoulder camera (not locked on). The camera is slid a little to the right, in the
 	   CAMERA's own directions, so your character doesn't block the middle of the screen.
@@ -91,7 +94,7 @@ local player = Players.LocalPlayer
 local lockTarget: BasePart? = nil
 local lastLockDirection = Vector3.new(0, 0, -1)
 local wasLocked = false
-local mouseFree = false -- true while a menu needs the cursor
+local mouseFreeBy: { [string]: boolean } = {} -- menus that need the cursor right now
 local lockedFor = 0 -- seconds since the current lock started
 -- Current shake: strength (studs), total length and time left (seconds).
 local shakeAmplitude = 0
@@ -118,10 +121,20 @@ function CameraController.setLockTarget(part: BasePart?)
 	lockTarget = part
 end
 
--- Called by menus: true = let the mouse move freely (to click buttons), false = lock it
--- to the middle again.
-function CameraController.setMouseFree(free: boolean)
-	mouseFree = free
+-- Called by menus: true = this menu needs a free mouse (to click buttons), false = it
+-- doesn't any more. `who` is the menu's own name, so one menu closing can't lock the
+-- mouse while another one is still open.
+function CameraController.setMouseFree(who: string, free: boolean)
+	if free then
+		mouseFreeBy[who] = true
+	else
+		mouseFreeBy[who] = nil
+	end
+end
+
+-- True while at least one menu needs the cursor (GunController shows it and holds fire).
+function CameraController.isMouseFree(): boolean
+	return next(mouseFreeBy) ~= nil
 end
 
 -- Shooter mode on (the wave arena) or off. Fixes the zoom distance while on.
@@ -275,18 +288,22 @@ local function updateLock(camera: Camera, root: BasePart, character: Model, targ
 end
 
 local function step(dt: number)
+	-- Re-applied every frame: Roblox's own camera scripts reset MouseBehavior otherwise.
+	-- Only with a mouse: on a phone there's no cursor to lock. Done BEFORE the character
+	-- checks below, so a menu shown while you have no character (between death and
+	-- respawn) still gets its free mouse.
+	if UserInputService.MouseEnabled then
+		UserInputService.MouseBehavior = if CameraController.isMouseFree()
+			then Enum.MouseBehavior.Default
+			else Enum.MouseBehavior.LockCenter
+	end
+
 	local camera = Workspace.CurrentCamera
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if not camera or not character or not humanoid or not (root and root:IsA("BasePart")) then
 		return
-	end
-
-	-- Re-applied every frame: Roblox's own camera scripts reset MouseBehavior otherwise.
-	-- Only with a mouse: on a phone there's no cursor to lock.
-	if UserInputService.MouseEnabled then
-		UserInputService.MouseBehavior = if mouseFree then Enum.MouseBehavior.Default else Enum.MouseBehavior.LockCenter
 	end
 
 	updateFov(camera, humanoid, dt)

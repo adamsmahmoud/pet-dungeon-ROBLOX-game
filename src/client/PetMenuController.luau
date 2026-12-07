@@ -12,7 +12,9 @@
 	  3. EQUIP / UNEQUIP buttons only ASK (Net.RequestEquipPet). Nothing changes on screen
 	     until the server's new list arrives, so the panel always shows the truth.
 
-	Opening: the PETS button (phones, gamepad) or P on a keyboard. On PC the camera keeps
+	Opening: the PETS button (phones, gamepad) or P on a keyboard. The button is hidden in
+	the wave arena (Player attribute Tags.InArena; playtest 2026-12-06: clutter there,
+	where the bottom-left pet card shows your pets instead). On PC the camera keeps
 	the mouse locked to the middle of the screen (always shift-lock), and a locked cursor
 	can't click the button, so P opens the menu and the mouse is freed while it's open.
 
@@ -31,6 +33,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Net = require(Shared:WaitForChild("Net"))
+local Tags = require(Shared:WaitForChild("Tags"))
 local PetRules = require(Shared:WaitForChild("Core"):WaitForChild("PetRules"))
 local PetConfig = require(Shared:WaitForChild("Config"):WaitForChild("PetConfig"))
 
@@ -393,6 +396,12 @@ local function build()
 	open.Activated:Connect(function()
 		PetMenuController.setOpen(not root.Visible)
 	end)
+	-- Hidden while you're in a wave run, back when you leave it.
+	local function showOpenButton()
+		open.Visible = player:GetAttribute(Tags.InArena) ~= true
+	end
+	player:GetAttributeChangedSignal(Tags.InArena):Connect(showOpenButton)
+	showOpenButton()
 
 	gui.Parent = player:WaitForChild("PlayerGui")
 end
@@ -400,7 +409,7 @@ end
 function PetMenuController.setOpen(isOpen: boolean)
 	local wasOpen = root.Visible
 	root.Visible = isOpen
-	CameraController.setMouseFree(isOpen) -- a free cursor to click with while it's open
+	CameraController.setMouseFree("PetMenu", isOpen) -- a free cursor to click with while it's open
 	if isOpen then
 		Net.RequestPetInventory:FireServer() -- fresh numbers each time it opens
 		if not wasOpen then
